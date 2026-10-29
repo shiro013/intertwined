@@ -108,7 +108,7 @@ class _PreviewRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            UserAvatar(username: discussion.username, radius: 14),
+            UserAvatar(username: discussion.username, avatarUrl: discussion.avatarUrl, radius: 14),
             const SizedBox(width: 10),
             Expanded(
               child: Column(

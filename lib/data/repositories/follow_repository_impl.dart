@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/utils/like_pattern.dart';
 import '../../domain/entities/follow_entities.dart';
 import '../../domain/repositories/follow_repository.dart';
 
@@ -19,6 +20,18 @@ class FollowRepositoryImpl implements FollowRepository {
         .from('follows')
         .select('follower_id')
         .match({'follower_id': me, 'following_id': targetUserId})
+        .maybeSingle();
+    return row != null;
+  }
+
+  @override
+  Future<bool> followsMe(String targetUserId) async {
+    final me = _me;
+    if (me == null) return false;
+    final row = await _client
+        .from('follows')
+        .select('follower_id')
+        .match({'follower_id': targetUserId, 'following_id': me})
         .maybeSingle();
     return row != null;
   }
@@ -113,20 +126,35 @@ class FollowRepositoryImpl implements FollowRepository {
 
   @override
   Future<List<UserSummary>> searchUsers(String query) async {
-    // Karakter ini merusak sintaks filter `or(...)` / pola ILIKE, jadi dibuang.
-    final term = query.trim().replaceAll(RegExp(r'[,()"\\%_*]'), ' ').trim();
+    final term = query.trim().replaceAll('*', '');
     if (term.length < 2) return [];
 
-    var request = _client
-        .from('profiles')
-        .select(_personColumns)
-        .or('username.ilike.%$term%,full_name.ilike.%$term%');
+    // Escape pola LIKE: `_` dan `%` harus dicocokkan apa adanya. Username boleh
+    // berisi `_` (mis. "john_doe"), jadi tidak boleh dibuang atau jadi wildcard.
+    final like = escapeLikePattern(term);
 
-    final me = _me;
-    if (me != null) request = request.neq('id', me);
+    // Dua query ilike terpisah (username, nama lengkap) lalu digabung di sini,
+    // bukan filter `or(...)`: teks pengguna tidak ikut membentuk sintaks filter.
+    Future<List<Map<String, dynamic>>> by(String column) {
+      var request =
+          _client.from('profiles').select(_personColumns).ilike(column, '%$like%');
+      final me = _me;
+      if (me != null) request = request.neq('id', me);
+      return request.order('username', ascending: true).limit(30);
+    }
 
-    final rows = await request.order('username', ascending: true).limit(30);
-    return rows.map(_summary).toList();
+    final results = await Future.wait([by('username'), by('full_name')]);
+    final seen = <String>{};
+    final merged = <Map<String, dynamic>>[
+      for (final rows in results)
+        for (final p in rows)
+          if (seen.add(p['id'].toString())) p,
+    ];
+    merged.sort((a, b) => (a['username'] ?? '')
+        .toString()
+        .toLowerCase()
+        .compareTo((b['username'] ?? '').toString().toLowerCase()));
+    return merged.take(30).map(_summary).toList();
   }
 
   // ---------------------------------------------------------------- helpers

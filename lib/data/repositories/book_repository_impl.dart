@@ -15,6 +15,9 @@ import '../../core/constants/supabase_config.dart';
 class BookRepositoryImpl implements BookRepository {
   final SupabaseClient _supabase = Supabase.instance.client;
   static const String _googleBooksUrl = 'https://www.googleapis.com/books/v1/volumes';
+  // Tanpa batas waktu, jaringan yang mati membuat spinner berputar selamanya.
+  static const Duration _httpTimeout = Duration(seconds: 15);
+  bool _topRatedRpcUnavailable = false;
 
   @override
   Future<List<BookEntity>> getTrendingBooks() async {
@@ -31,7 +34,7 @@ class BookRepositoryImpl implements BookRepository {
           .toList();
     } catch (e) {
       debugPrint('Trending books error: $e');
-      return [];
+      rethrow; // HomeViewModel menampilkan pesan + tombol Retry
     }
   }
 
@@ -75,27 +78,131 @@ class BookRepositoryImpl implements BookRepository {
         _stringList(profile?['favorite_genres']),
         _stringList(profile?['favorite_authors']),
       );
-      if (queries.isEmpty) return await _defaultRecommendations();
-
+            if (queries.isEmpty) return await _defaultRecommendations();
       // Satu sumber gagal tidak boleh menggagalkan yang lain.
-      final results = await Future.wait(
-        queries.map(
-          (q) => _fetchVolumes(q, maxResults: _perSourceResults).catchError((Object e) {
-            debugPrint('Recommendation source "$q" failed: $e');
-            return <BookModel>[];
-          }),
-        ),
-      );
-
+      final failures = <Object>[];
+      final results = await _fetchSources(queries, failures);
       final merged = _interleave(results, limit: _recommendationLimit);
-      if (merged.isEmpty) return await _defaultRecommendations();
-
+      if (merged.isEmpty) {
+        // SEMUA sumber gagal: tampilkan buku komunitas + pesan masalahnya,
+        // jangan diam-diam menampilkan halaman yang hampir kosong.
+        if (failures.length == queries.length) {
+          final community = await _topRatedFromCommunity(limit: _recommendationLimit);
+          throw BookServiceException(_messageOf(failures.first), partial: community);
+        }
+        return await _defaultRecommendations();
+      }
       unawaited(_syncBooksToSupabase(merged));
       return merged;
+    } on BookServiceException {
+      rethrow;
     } catch (e) {
       debugPrint('Recommended books error: $e');
-      return [];
+      rethrow; // HomeViewModel menampilkan banner + tombol Retry
     }
+  }
+
+    /// Ambil semua sumber rekomendasi. Dengan API key: serentak. Tanpa key kuota
+  /// anonim Google sangat kecil, jadi satu per satu supaya tidak langsung kena 429.
+  Future<List<List<BookModel>>> _fetchSources(
+    List<String> queries,
+    List<Object> failures, {
+    int perSource = _perSourceResults,
+    int startIndex = 0,
+  }) async {
+    Future<List<BookModel>> one(String q) async {
+      try {
+        return await _fetchVolumes(q, maxResults: perSource, startIndex: startIndex);
+      } catch (e) {
+        debugPrint('Recommendation source "$q" failed: $e');
+        failures.add(e);
+        return <BookModel>[];
+      }
+    }
+
+    if (SupabaseConfig.googleBooksApiKey.isEmpty) {
+      final out = <List<BookModel>>[];
+      for (final q in queries) {
+        out.add(await one(q));
+      }
+      return out;
+    }
+    return Future.wait(queries.map(one));
+  }
+
+  String _messageOf(Object e) => e is BookServiceException ? e.message : e.toString();
+
+  // Chip kategori di Home -> pencarian Google Books. Beberapa chip memakai beberapa
+  // sumber yang digabung bergantian (mis. Non-Fiction bukan kategori Google Books).
+  // Pencarian "subject:" dicoba dulu; kalau hasilnya KOSONG, dipakai pencarian kata
+  // kunci biasa (lihat _categoryFallbackQueries) supaya chip tidak pernah kosong
+  // hanya karena Google tidak mengenali nama subjeknya.
+  static const Map<String, List<String>> _categoryQueries = {
+    'Fiction': ['subject:fiction'],
+    'Non-Fiction': [
+      'subject:history',
+      'subject:science',
+      'subject:business',
+      'subject:"self-help"',
+    ],
+    'Fantasy': ['subject:fantasy'],
+    'Mystery': ['subject:mystery'],
+    'Biography': ['subject:biography'],
+    'Textbook': ['subject:education', 'intitle:textbook'],
+    'Philosophy': ['subject:philosophy'],
+  };
+  static const Map<String, List<String>> _categoryFallbackQueries = {
+    'Fiction': ['fiction novel'],
+    'Non-Fiction': ['nonfiction bestseller', 'popular science', 'history', 'self improvement'],
+    'Fantasy': ['fantasy novel'],
+    'Mystery': ['mystery novel'],
+    'Biography': ['biography memoir'],
+    'Textbook': ['textbook'],
+    'Philosophy': ['philosophy'],
+  };
+  static const int _categoryLimit = 40; // 40 = maksimum Google Books per request
+
+  /// Kategori yang pencarian "subject:"-nya kosong; selanjutnya langsung memakai kata kunci.
+  final Set<String> _categoryUsesFallback = {};
+
+  /// Daftar buku untuk satu chip kategori, halaman ke-[page] (0 = pertama). Satu sumber:
+  /// sampai 40 buku per halaman; beberapa sumber: dibagi rata lalu digabung bergantian.
+  @override
+  Future<List<BookEntity>> getBooksByCategory(String category, {int page = 0}) async {
+    final primary = _categoryQueries[category] ?? [_genreQuery(category)];
+    final fallback = _categoryFallbackQueries[category] ?? [_genreQuery(category)];
+
+    if (!_categoryUsesFallback.contains(category)) {
+      final books = await _fetchCategoryPage(primary, page);
+      // halaman berikutnya yang kosong = daftar sudah habis, bukan alasan untuk berganti cara
+      if (books.isNotEmpty || page > 0) return books;
+      debugPrint(
+        '--- [BOOK REPO] "$category": subject search returned nothing, '
+        'switching to keyword search ---',
+      );
+      _categoryUsesFallback.add(category);
+    }
+    return _fetchCategoryPage(fallback, page);
+  }
+
+  Future<List<BookEntity>> _fetchCategoryPage(List<String> queries, int page) async {
+    final perSource = queries.length == 1 ? _categoryLimit : (_categoryLimit ~/ queries.length);
+
+    final failures = <Object>[];
+    final results = await _fetchSources(
+      queries,
+      failures,
+      perSource: perSource,
+      startIndex: page * perSource, // halaman ke-n = lompati n x perSource hasil
+    );
+    final merged = _interleave(results, limit: _categoryLimit);
+
+    if (merged.isEmpty && failures.isNotEmpty) {
+      // semua sumber gagal: beri tahu alasannya, jangan tampilkan "tidak ada buku"
+      throw BookServiceException(_messageOf(failures.first));
+    }
+    unawaited(_syncBooksToSupabase(merged));
+    return merged;
   }
 
   /// Genre dan penulis bergantian: genre1, penulis1, genre2, penulis2, ...
@@ -142,19 +249,48 @@ class BookRepositoryImpl implements BookRepository {
   /// Dipakai saat pengguna belum punya preferensi: rating tertinggi di komunitas
   /// + buku terlaris (Google Books).
   Future<List<BookEntity>> _defaultRecommendations() async {
-    final topRated = await _topRatedFromCommunity(limit: 10);
-
+        final topRated = await _topRatedFromCommunity(limit: 10);
     List<BookEntity> popular = [];
+    Object? failure;
     try {
       popular = await searchBooks('best sellers');
     } catch (e) {
       debugPrint('Default recommendations (best sellers) failed: $e');
+      failure = e;
     }
-    return _interleave([topRated, popular], limit: _recommendationLimit);
+    final merged = _interleave([topRated, popular], limit: _recommendationLimit);
+    if (failure != null && popular.isEmpty) {
+      throw BookServiceException(_messageOf(failure), partial: merged);
+    }
+    return merged;
   }
 
-  /// Buku dengan rata-rata rating tertinggi dari review terbaru semua pengguna.
+  /// Buku dengan rata-rata rating tertinggi. Memakai fungsi SQL `top_rated_books`
+  /// (sql/14) kalau ada: satu query kecil di database. Kalau fungsinya belum dibuat
+  /// atau gagal, jatuh ke cara lama (tarik 300 review lalu hitung di aplikasi).
   Future<List<BookEntity>> _topRatedFromCommunity({int limit = 10}) async {
+    if (!_topRatedRpcUnavailable) {
+      try {
+        final rows = await _supabase
+            .rpc('top_rated_books', params: {'p_limit': limit}) as List;
+        return rows
+            .whereType<Map>()
+            .where((r) => r['book'] is Map)
+            .map((r) => BookModel.fromSupabase(
+                  Map<String, dynamic>.from(r['book'] as Map),
+                  rating: double.tryParse('${r['avg_rating']}') ?? 0,
+                ))
+            .where((b) => b.id.isNotEmpty)
+            .toList();
+      } catch (e) {
+        debugPrint('top_rated_books RPC unavailable, using fallback: $e');
+        _topRatedRpcUnavailable = true; // jangan coba lagi di sesi ini
+      }
+    }
+    return _topRatedFromReviews(limit: limit);
+  }
+
+  Future<List<BookEntity>> _topRatedFromReviews({int limit = 10}) async {
     try {
       final rows = await _supabase
           .from('reviews')
@@ -223,31 +359,113 @@ class BookRepositoryImpl implements BookRepository {
   }
 
   /// Satu request ke Google Books. `printType=books` membuang majalah/koran.
-  Future<List<BookModel>> _fetchVolumes(String query, {required int maxResults}) async {
-    final response = await http.get(
-      Uri.parse(
-        '$_googleBooksUrl?q=${Uri.encodeComponent(query)}'
-        '&printType=books&orderBy=relevance&maxResults=$maxResults'
-        '${SupabaseConfig.googleBooksKeyParam}',
-      ),
+    // Cache singkat: memuat ulang Home, pull-to-refresh, dan mengetik ulang kata yang
+  // sama tidak perlu menghabiskan kuota Google Books lagi.
+  static final Map<String, _CachedVolumes> _volumeCache = {};
+  static const Duration _cacheTtl = Duration(minutes: 10);
+  static bool _warnedAboutMissingKey = false;
+
+  Future<List<BookModel>> _fetchVolumes(
+    String query, {
+    required int maxResults,
+    int startIndex = 0,
+  }) async {
+    final cacheKey = '$maxResults|$startIndex|$query';
+    final cached = _volumeCache[cacheKey];
+    if (cached != null && DateTime.now().difference(cached.at) < _cacheTtl) {
+      return cached.books;
+    }
+
+    if (SupabaseConfig.googleBooksApiKey.isEmpty && !_warnedAboutMissingKey) {
+      _warnedAboutMissingKey = true;
+      debugPrint(
+        '--- [BOOK REPO] GOOGLE_BOOKS_API_KEY is not set: Google throttles anonymous '
+        'requests. Run with --dart-define-from-file=env.json ---',
+      );
+    }
+
+    final uri = Uri.parse(
+      '$_googleBooksUrl?q=${Uri.encodeComponent(query)}'
+      '&printType=books&orderBy=relevance&maxResults=$maxResults'
+      '&startIndex=$startIndex'
+      '${SupabaseConfig.googleBooksKeyParam}',
     );
 
-    if (response.statusCode != 200) {
-      debugPrint('--- [BOOK REPO] API Error Body: ${response.body} ---');
-      throw Exception(
-        'Google Books error ${response.statusCode} '
-        '(403 = API key restriction / API belum diaktifkan, 429 = kuota habis)',
+    http.Response response;
+    try {
+      response = await http.get(uri).timeout(_httpTimeout);
+      if (response.statusCode == 429 || response.statusCode == 503) {
+        // Sekali lagi setelah jeda singkat: sering hanya lonjakan sesaat.
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+        response = await http.get(uri).timeout(_httpTimeout);
+      }
+    } catch (e) {
+      debugPrint('--- [BOOK REPO] Network error: $e ---');
+      throw const BookServiceException(
+        "Can't reach Google Books. Check your internet connection and pull to refresh.",
       );
+    }
+
+    if (response.statusCode != 200) {
+      debugPrint('--- [BOOK REPO] API Error ${response.statusCode}: ${response.body} ---');
+      throw BookServiceException(_googleBooksProblem(response.statusCode, response.body));
     }
 
     final data = jsonDecode(response.body);
     final items = (data['items'] as List?) ?? [];
-
-    return items
+    final books = items
         .whereType<Map<String, dynamic>>()
         .where((item) => !_looksAcademic(item))
         .map(_parseGoogleVolume)
         .toList();
+    debugPrint(
+      '--- [BOOK REPO] q="$query" start=$startIndex -> '
+      '${items.length} items, ${books.length} kept, totalItems=${data['totalItems']} ---',
+    );
+    if (books.isNotEmpty) _volumeCache[cacheKey] = _CachedVolumes(DateTime.now(), books);
+    return books;
+  }
+
+  /// Alasan error dari body Google ("keyInvalid", "rateLimitExceeded", ...), kalau ada.
+  String _googleReason(String body) {
+    try {
+      final data = jsonDecode(body);
+      final error = data is Map<String, dynamic> ? data['error'] : null;
+      if (error is Map<String, dynamic>) {
+        final errors = error['errors'];
+        if (errors is List && errors.isNotEmpty && errors.first is Map) {
+          return ((errors.first as Map)['reason'] ?? '').toString().toLowerCase();
+        }
+        return (error['status'] ?? '').toString().toLowerCase();
+      }
+    } catch (_) {
+      // bukan JSON
+    }
+    return '';
+  }
+
+  String _googleBooksProblem(int status, String body) {
+    final reason = _googleReason(body);
+    final hasKey = SupabaseConfig.googleBooksApiKey.isNotEmpty;
+
+    if (status == 429 ||
+        reason.contains('ratelimit') ||
+        reason.contains('quota') ||
+        reason.contains('dailylimit')) {
+      return hasKey
+          ? 'Google Books is limiting requests for this API key right now. '
+              'Wait a minute, then pull to refresh.'
+          : 'Google Books is limiting anonymous requests. Run the app with your API key: '
+              'flutter run --dart-define-from-file=env.json';
+    }
+    if (reason.contains('keyinvalid') || body.contains('API key not valid')) {
+      return 'The Google Books API key is not valid. Check GOOGLE_BOOKS_API_KEY.';
+    }
+    if (status == 403) {
+      return 'Google Books rejected the request (403). Make sure the Books API is enabled '
+          'for your key and that its restrictions allow this app.';
+    }
+    return 'Google Books is not responding (HTTP $status). Try again in a moment.';
   }
 
   /// Membuang jurnal/prosiding akademik. Sengaja memeriksa JUDUL, PENERBIT dan
@@ -341,9 +559,11 @@ class BookRepositoryImpl implements BookRepository {
 
       // 2. Belum ada di DB -> ambil dari Google Books
       debugPrint('--- [BOOK REPO] Book not in DB, fetching from Google: $id ---');
-      final googleResponse = await http.get(
-        Uri.parse('$_googleBooksUrl/${Uri.encodeComponent(id)}${SupabaseConfig.googleBooksKeyParam.replaceFirst('&', '?')}'),
-      );
+      final googleResponse = await http
+          .get(
+            Uri.parse('$_googleBooksUrl/${Uri.encodeComponent(id)}${SupabaseConfig.googleBooksKeyParam.replaceFirst('&', '?')}'),
+          )
+          .timeout(_httpTimeout);
 
       if (googleResponse.statusCode == 200) {
         final book = _parseGoogleVolume(
@@ -473,11 +693,11 @@ class BookRepositoryImpl implements BookRepository {
     bool? isBookmarked,
   }) async {
     final user = _supabase.auth.currentUser;
-    if (user == null) throw Exception('Kamu harus login dulu');
+    if (user == null) throw Exception('You need to sign in first');
 
     final uuid = await _resolveExternalIdToUuid(bookId);
     if (uuid == null) {
-      throw Exception('Buku belum tersimpan di database (external_id: $bookId)');
+      throw Exception('This book is not saved yet (external_id: $bookId)');
     }
 
     final now = DateTime.now().toUtc().toIso8601String();
@@ -503,7 +723,7 @@ class BookRepositoryImpl implements BookRepository {
 
       final finalRating = rating ?? (existing?['rating'] as num?)?.toInt();
       if (finalRating == null || finalRating < 1) {
-        throw Exception('Beri rating bintang dulu sebelum menulis review');
+        throw Exception('Please give a star rating before writing a review');
       }
 
       await _saveRow('reviews', user.id, uuid, {
@@ -541,7 +761,7 @@ class BookRepositoryImpl implements BookRepository {
   @override
   Future<void> removeFromLibrary(String bookId) async {
     final user = _supabase.auth.currentUser;
-    if (user == null) throw Exception('Kamu harus login dulu');
+    if (user == null) throw Exception('You need to sign in first');
 
     final uuid = await _resolveExternalIdToUuid(bookId);
     if (uuid == null) return;
@@ -686,4 +906,11 @@ class _LibraryDraft {
   void touch(DateTime? t) {
     if (t != null && t.isAfter(sortKey)) sortKey = t;
   }
+}
+
+class _CachedVolumes {
+  final DateTime at;
+  final List<BookModel> books;
+
+  const _CachedVolumes(this.at, this.books);
 }

@@ -118,7 +118,10 @@ class BookCard extends StatelessWidget {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Container(
+                              // Flexible: kategori yang panjang dipotong (...) alih-alih
+                              // mendorong rating keluar dari kartu (overflow).
+                              Flexible(
+                                child: Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 8,
                                   vertical: 3,
@@ -143,6 +146,8 @@ class BookCard extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
+                              ),
+                              const SizedBox(width: 8),
                               Row(
                                 children: [
                                   const Icon(

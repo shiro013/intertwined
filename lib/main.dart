@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:device_preview/device_preview.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -7,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'core/theme/app_theme.dart';
 import 'core/constants/supabase_config.dart';
 import 'presentation/view_models/auth_view_model.dart';
+import 'presentation/view_models/feed_view_model.dart';
 import 'presentation/view_models/home_view_model.dart';
 import 'presentation/view_models/book_detail_view_model.dart';
 import 'presentation/view_models/library_view_model.dart';
@@ -23,6 +26,12 @@ import 'data/repositories/quote_repository_impl.dart';
 import 'data/repositories/notification_repository_impl.dart';
 import 'presentation/screens/auth_gate.dart';
 
+/// Bingkai perangkat (DevicePreview). Default: hanya di web saat debug, supaya di
+/// emulator/ponsel Android aplikasi tampil apa adanya. Paksa lewat
+/// `--dart-define=DEVICE_PREVIEW=true` atau matikan dengan `=false`.
+const bool _devicePreviewEnabled =
+    bool.fromEnvironment('DEVICE_PREVIEW', defaultValue: kIsWeb);
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -31,7 +40,13 @@ Future<void> main() async {
     publishableKey: SupabaseConfig.supabaseKey,
   );
 
-  runApp(const IntertwinedRoot());
+  runApp(
+    DevicePreview(
+      enabled: !kReleaseMode && _devicePreviewEnabled,
+      isToolbarVisible: false, // Menyembunyikan panel/toolbar di samping
+      builder: (context) => const IntertwinedRoot(),
+    ),
+  );
 }
 
 /// Akar aplikasi. Menyimpan semua ViewModel milik SATU sesi login.
@@ -93,16 +108,24 @@ class _IntertwinedRootState extends State<IntertwinedRoot> {
       key: ValueKey(_generation),
       providers: [
         ChangeNotifierProvider(create: (_) => AuthViewModel(_authRepository)),
+        // FeedViewModel harus di atas Home dan BookDetail: keduanya memberi tahu
+        // halaman Activity (markDirty) saat ada yang dibagikan.
+        ChangeNotifierProvider(create: (_) => FeedViewModel(_feedRepository)),
         ChangeNotifierProvider(
-          create: (_) => HomeViewModel(_bookRepository, _feedRepository),
+          create: (context) => HomeViewModel(
+            _bookRepository,
+            _feedRepository,
+            onFeedChanged: context.read<FeedViewModel>().markDirty,
+          ),
         ),
         ChangeNotifierProvider(
-          create: (_) => BookDetailViewModel(
+          create: (context) => BookDetailViewModel(
             bookRepository: _bookRepository,
             communityRepository: _communityRepository,
             quoteRepository: _quoteRepository,
             feedRepository: _feedRepository,
             onLibraryChanged: _refreshLibrary,
+            onFeedChanged: context.read<FeedViewModel>().markDirty,
           ),
         ),
         ChangeNotifierProvider(
@@ -123,6 +146,8 @@ class _IntertwinedRootState extends State<IntertwinedRoot> {
       child: MaterialApp(
         title: 'Intertwined',
         debugShowCheckedModeBanner: false,
+        locale: DevicePreview.locale(context),
+        builder: DevicePreview.appBuilder,
         theme: AppTheme.darkTheme,
         home: const AuthGate(),
       ),

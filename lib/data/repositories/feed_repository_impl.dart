@@ -15,17 +15,56 @@ class FeedRepositoryImpl implements FeedRepository {
       '*, profiles(username, avatar_url), groups(name), comments(count)';
 
   @override
-  Future<List<FeedActivityEntity>> fetchFeed({int limit = 40}) async {
+  Future<List<FeedActivityEntity>> fetchFeed({int limit = 20, DateTime? before}) async {
     final me = _supabase.auth.currentUser;
     if (me == null) return [];
 
-    // 1) klub yang saya ikuti
-    final myGroupRows =
-        await _supabase.from('group_members').select('group_id').eq('user_id', me.id);
-    final groupIds = myGroupRows.map((r) => r['group_id'].toString()).toList();
+    // 1) klub yang saya ikuti + orang yang saya follow: dua query yang tidak saling
+    //    bergantung, jadi dijalankan serentak (Future.wait memulai keduanya).
+    final first = await Future.wait<dynamic>([
+      _supabase.from('group_members').select('group_id').eq('user_id', me.id),
+      _followedIds(me.id),
+    ]);
+    final groupIds =
+        (first[0] as List).map((r) => (r as Map)['group_id'].toString()).toList();
+    final followedIds = first[1] as Set<String>;
 
-    // 2) penulis feed = saya + sesama anggota klub saya + orang yang saya follow
-    final authorIds = <String>{me.id};
+    // 2) aktivitas (kutipan, review, repost) dan diskusi klub juga tidak saling
+    //    bergantung: keduanya jalan serentak.
+    final branches = await Future.wait<List<FeedActivityEntity>>([
+      _activityItems(me.id, groupIds, followedIds, limit, before),
+      _discussionItems(groupIds, limit: limit, before: before),
+    ]);
+
+    final items = <FeedActivityEntity>[...branches[0], ...branches[1]];
+    items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return items.take(limit).toList();
+  }
+
+  /// Orang yang saya ikuti. Kegagalan di sini tidak boleh menggagalkan seluruh feed.
+  Future<Set<String>> _followedIds(String meId) async {
+    try {
+      final followRows = await _supabase
+          .from('follows')
+          .select('following_id')
+          .eq('follower_id', meId)
+          .limit(1000);
+      return followRows.map((r) => r['following_id'].toString()).toSet();
+    } catch (e) {
+      debugPrint('Feed: loading followed users failed: $e');
+      return <String>{};
+    }
+  }
+
+  /// Penulis feed = saya + sesama anggota klub saya + orang yang saya follow.
+  Future<List<FeedActivityEntity>> _activityItems(
+    String meId,
+    List<String> groupIds,
+    Set<String> followedIds,
+    int limit,
+    DateTime? before,
+  ) async {
+    final authorIds = <String>{meId, ...followedIds};
     if (groupIds.isNotEmpty) {
       try {
         final memberRows = await _supabase
@@ -39,36 +78,20 @@ class FeedRepositoryImpl implements FeedRepository {
       }
     }
 
-        // 2b) orang yang saya ikuti (follow) ikut tampil di feed
-    try {
-      final followRows = await _supabase
-          .from('follows')
-          .select('following_id')
-          .eq('follower_id', me.id)
-          .limit(1000);
-      authorIds.addAll(followRows.map((r) => r['following_id'].toString()));
-    } catch (e) {
-      debugPrint('Feed: loading followed users failed: $e');
-    }
-
-    // 3) aktivitas (kutipan, review, repost)
-    final activityRows = await _supabase
+    var activityQuery = _supabase
         .from('feed_activities')
         .select(_activitySelect)
-        .inFilter('user_id', authorIds.toList())
-        .order('created_at', ascending: false)
-        .limit(limit);
+        .inFilter('user_id', authorIds.toList());
+    if (before != null) {
+      activityQuery = activityQuery.lt('created_at', before.toUtc().toIso8601String());
+    }
+    final activityRows =
+        await activityQuery.order('created_at', ascending: false).limit(limit);
 
     final originalAuthors = await _originalAuthors(activityRows);
-    final items = <FeedActivityEntity>[
+    return <FeedActivityEntity>[
       for (final row in activityRows) _activityFromRow(row, originalAuthors),
     ];
-
-    // 4) diskusi di klub saya
-    items.addAll(await _discussionItems(groupIds, limit: 20));
-
-    items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    return items.take(limit).toList();
   }
 
   FeedActivityEntity _activityFromRow(
@@ -140,15 +163,23 @@ class FeedRepositoryImpl implements FeedRepository {
     return 0;
   }
 
-  Future<List<FeedActivityEntity>> _discussionItems(List<String> groupIds, {required int limit}) async {
+  Future<List<FeedActivityEntity>> _discussionItems(
+    List<String> groupIds, {
+    required int limit,
+    DateTime? before,
+  }) async {
     if (groupIds.isEmpty) return [];
     try {
-      final rows = await _supabase
+      var discussionQuery = _supabase
           .from('discussions')
           .select(_discussionSelect)
-          .inFilter('group_id', groupIds)
-          .order('created_at', ascending: false)
-          .limit(limit);
+          .inFilter('group_id', groupIds);
+      if (before != null) {
+        discussionQuery =
+            discussionQuery.lt('created_at', before.toUtc().toIso8601String());
+      }
+      final rows =
+          await discussionQuery.order('created_at', ascending: false).limit(limit);
 
       final likes = await fetchLikeInfo(
         _supabase,
@@ -170,6 +201,7 @@ class FeedRepositoryImpl implements FeedRepository {
           groupName: group?['name']?.toString(),
           userId: row['user_id'].toString(),
           username: profile?['username']?.toString() ?? 'Unknown',
+          avatarUrl: profile?['avatar_url']?.toString(),
           content: row['content']?.toString() ?? '',
           createdAt: createdAt,
           replyCount: _embeddedCount(row['comments']),
@@ -216,7 +248,7 @@ class FeedRepositoryImpl implements FeedRepository {
     required String preview,
   }) async {
     final user = _supabase.auth.currentUser;
-    if (user == null) throw Exception('Kamu harus login dulu');
+    if (user == null) throw Exception('You need to sign in first');
 
     final existing = await _supabase
         .from('feed_activities')
@@ -264,31 +296,5 @@ class FeedRepositoryImpl implements FeedRepository {
       bookUuid: bookUuid,
       preview: preview,
     );
-  }
-
-  @override
-  Future<void> followUser(String userId, String targetUserId) async {
-    await _supabase.from('follows').insert({
-      'follower_id': userId,
-      'following_id': targetUserId,
-    });
-  }
-
-  @override
-  Future<void> unfollowUser(String userId, String targetUserId) async {
-    await _supabase
-        .from('follows')
-        .delete()
-        .match({'follower_id': userId, 'following_id': targetUserId});
-  }
-
-  @override
-  Future<bool> isFollowing(String userId, String targetUserId) async {
-    final response = await _supabase
-        .from('follows')
-        .select()
-        .match({'follower_id': userId, 'following_id': targetUserId})
-        .maybeSingle();
-    return response != null;
   }
 }

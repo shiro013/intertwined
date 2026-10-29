@@ -5,6 +5,7 @@ import '../../core/theme/app_colors.dart';
 import '../../data/repositories/follow_repository_impl.dart';
 import '../../data/repositories/profile_repository_impl.dart';
 import '../../data/repositories/quote_repository_impl.dart';
+import '../../domain/entities/follow_entities.dart';
 import '../../domain/entities/quote_entity.dart';
 import '../view_models/user_profile_view_model.dart';
 import '../widgets/quote_card.dart';
@@ -222,35 +223,41 @@ class _UserProfileView extends StatelessWidget {
     }
 
     final onPressed = vm.isTogglingFollow ? null : () => _toggleFollow(context, vm);
+    final relation = vm.relation;
+    final iFollowThem =
+        relation == FollowRelation.following || relation == FollowRelation.friends;
+    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(22));
 
     return SizedBox(
       width: 190,
       height: 44,
-      child: vm.isFollowing
+      child: iFollowThem
+          // Following (saya saja yang mengikuti) atau Friends (saling mengikuti)
           ? OutlinedButton.icon(
               onPressed: onPressed,
-              icon: const Icon(Icons.check, size: 18, color: AppColors.primary),
-              label: const Text(
-                'Following',
-                style: TextStyle(color: AppColors.primary),
+              icon: Icon(
+                relation == FollowRelation.friends ? Icons.people : Icons.check,
+                size: 18,
+                color: AppColors.primary,
+              ),
+              label: Text(
+                relation == FollowRelation.friends ? 'Friends' : 'Following',
+                style: const TextStyle(color: AppColors.primary),
               ),
               style: OutlinedButton.styleFrom(
                 side: const BorderSide(color: AppColors.primary),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(22),
-                ),
+                shape: shape,
               ),
             )
+          // Follow (belum ada hubungan) atau Follow back (dia sudah mengikuti kita)
           : ElevatedButton.icon(
               onPressed: onPressed,
               icon: const Icon(Icons.person_add_alt_1, size: 18),
-              label: const Text('Follow'),
+              label: Text(relation == FollowRelation.followedBy ? 'Follow back' : 'Follow'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primary,
                 foregroundColor: AppColors.onPrimary,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(22),
-                ),
+                shape: shape,
               ),
             ),
     );

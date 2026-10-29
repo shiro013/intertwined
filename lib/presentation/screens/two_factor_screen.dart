@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/utils/recovery_code.dart';
 import '../../data/repositories/auth_repository.dart';
 import '../view_models/two_factor_view_model.dart';
 import '../widgets/mfa_code_step.dart';
@@ -32,6 +33,7 @@ class _TwoFactorView extends StatefulWidget {
 class _TwoFactorViewState extends State<_TwoFactorView> {
   final _codeKey = GlobalKey<FormState>();
   final _codeController = TextEditingController();
+  bool _savedChecked = false; // "I have saved these codes"
 
   @override
   void dispose() {
@@ -60,7 +62,16 @@ class _TwoFactorViewState extends State<_TwoFactorView> {
     if (!mounted) return;
     if (ok) {
       _codeController.clear();
-      _snack('Two-factor authentication is now on.');
+      if (vm.recoveryCodes == null) {
+        // 2FA is on, but the recovery codes could not be created (e.g. server script missing)
+        _snack(
+          'Two-factor authentication is on, but recovery codes could not be created. '
+          'You can create them on this screen.',
+          error: true,
+        );
+      } else {
+        _snack('Two-factor authentication is now on.');
+      }
     } else {
       _codeController.clear();
       _snack(vm.errorMessage ?? 'That code is incorrect.', error: true);
@@ -101,10 +112,62 @@ class _TwoFactorViewState extends State<_TwoFactorView> {
     );
   }
 
+  Future<void> _regenerate(TwoFactorViewModel vm) async {
+    final remaining = vm.remainingCodes ?? 0;
+    if (remaining > 0) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text(
+            'Generate new recovery codes?',
+            style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.bold),
+          ),
+          content: const Text(
+            'Your current recovery codes will stop working.',
+            style: TextStyle(color: AppColors.textSecondary),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Generate', style: TextStyle(color: AppColors.primary)),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    final ok = await vm.createRecoveryCodes();
+    if (!ok) _snack(vm.errorMessage ?? 'Could not create recovery codes.', error: true);
+  }
+
+  Future<void> _copyCodes(List<String> codes) async {
+    await Clipboard.setData(
+      ClipboardData(text: codes.map(formatRecoveryCode).join('\n')),
+    );
+    _snack('Codes copied. Paste them somewhere safe, like a password manager.');
+  }
+
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<TwoFactorViewModel>();
+    final showingCodes = vm.recoveryCodes != null;
 
+    // Kode hanya tampil sekali: jangan biarkan pengguna keluar sebelum menyimpannya.
+    return PopScope(
+      canPop: !showingCodes,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _snack('Save your recovery codes and tap Done first.');
+      },
+      child: _scaffold(vm),
+    );
+  }
+
+  Widget _scaffold(TwoFactorViewModel vm) {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -118,7 +181,7 @@ class _TwoFactorViewState extends State<_TwoFactorView> {
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
-          child: switch (vm.status) {
+          child: vm.recoveryCodes != null ? _codesView(vm) : switch (vm.status) {
             TwoFactorStatus.loading => const Padding(
                 padding: EdgeInsets.only(top: 80),
                 child: Center(child: CircularProgressIndicator(color: AppColors.primary)),
@@ -134,6 +197,133 @@ class _TwoFactorViewState extends State<_TwoFactorView> {
   }
 
   // ------------------------------------------------------------------ views
+
+  Widget _codesView(TwoFactorViewModel vm) {
+    final codes = vm.recoveryCodes!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Icon(Icons.key, size: 48, color: AppColors.primary),
+        const SizedBox(height: 12),
+        const Text(
+          'Save your recovery codes',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 20,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          'If you lose your phone, each code lets you back into your account once. '
+          'Using a code turns two-factor authentication off, and you can set it up '
+          'again afterwards. These codes are shown only now.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: AppColors.textSecondary, height: 1.4),
+        ),
+        const SizedBox(height: 20),
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: 3.6,
+          children: [
+            for (final code in codes)
+              Container(
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: SelectableText(
+                  formatRecoveryCode(code),
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontFamily: 'monospace',
+                    fontSize: 15,
+                    letterSpacing: 1.2,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: () => _copyCodes(codes),
+          icon: const Icon(Icons.copy, size: 18),
+          label: const Text('Copy all codes'),
+        ),
+        const SizedBox(height: 8),
+        CheckboxListTile(
+          value: _savedChecked,
+          onChanged: (value) => setState(() => _savedChecked = value ?? false),
+          controlAffinity: ListTileControlAffinity.leading,
+          contentPadding: EdgeInsets.zero,
+          activeColor: AppColors.primary,
+          title: const Text(
+            'I have saved these codes somewhere safe',
+            style: TextStyle(color: AppColors.textPrimary, fontSize: 14),
+          ),
+        ),
+        const SizedBox(height: 8),
+        ElevatedButton(
+          onPressed: _savedChecked
+              ? () async {
+                  setState(() => _savedChecked = false);
+                  await vm.acknowledgeRecoveryCodes();
+                }
+              : null,
+          child: const Text('Done'),
+        ),
+      ],
+    );
+  }
+
+  Widget _recoverySection(TwoFactorViewModel vm) {
+    final remaining = vm.remainingCodes;
+    final low = remaining != null && remaining <= 2;
+    final String text = remaining == null || remaining == 0
+        ? 'You have no recovery codes yet. Without them, losing your phone means '
+            'losing access to your account.'
+        : '$remaining of 10 recovery codes left.';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: low || remaining == null || remaining == 0
+            ? Border.all(color: Colors.orange.withValues(alpha: 0.6))
+            : null,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Recovery codes',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(text, style: const TextStyle(color: AppColors.textSecondary, height: 1.35)),
+          const SizedBox(height: 10),
+          OutlinedButton(
+            onPressed: vm.isBusy ? null : () => _regenerate(vm),
+            child: Text(
+              remaining == null || remaining == 0
+                  ? 'Create recovery codes'
+                  : 'Generate new codes',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _errorView(TwoFactorViewModel vm) {
     return Column(
@@ -319,12 +509,8 @@ class _TwoFactorViewState extends State<_TwoFactorView> {
           style: TextStyle(color: AppColors.textSecondary, height: 1.4),
         ),
         const SizedBox(height: 12),
-        const Text(
-          'If you lose access to your authenticator app and have not saved your setup '
-          'key, you will be locked out of your account.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: AppColors.textDisabled, fontSize: 13, height: 1.35),
-        ),
+        const SizedBox(height: 20),
+        _recoverySection(vm),
         const SizedBox(height: 28),
         vm.isBusy
             ? const Center(child: CircularProgressIndicator(color: AppColors.primary))

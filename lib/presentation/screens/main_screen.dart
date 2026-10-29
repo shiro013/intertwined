@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'activity_screen.dart';
 import 'home_screen.dart';
 import 'community_screen.dart';
 import 'library_screen.dart';
 import 'profile_screen.dart';
+import '../view_models/feed_view_model.dart';
 import '../view_models/notifications_view_model.dart';
 import '../../core/theme/app_colors.dart';
 
@@ -20,6 +22,7 @@ class _MainScreenState extends State<MainScreen> {
 
   final List<Widget> _pages = [
     const HomeScreen(),
+    const ActivityScreen(),
     const CommunityScreen(),
     const LibraryScreen(),
     const ProfileScreen(),
@@ -59,7 +62,11 @@ class _MainScreenState extends State<MainScreen> {
       ),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _selectedIndex,
-        onTap: (index) => setState(() => _selectedIndex = index),
+        onTap: (index) {
+          setState(() => _selectedIndex = index);
+          // Tab Activity (index 1): muat saat pertama dibuka, dan segarkan kalau sudah usang.
+          if (index == 1) context.read<FeedViewModel>().ensureFresh();
+        },
         type: BottomNavigationBarType.fixed,
         backgroundColor: AppColors.background,
         selectedItemColor: AppColors.primary,
@@ -68,6 +75,7 @@ class _MainScreenState extends State<MainScreen> {
         unselectedFontSize: 12,
         items: [
           const BottomNavigationBarItem(icon: Icon(Icons.home_outlined), activeIcon: Icon(Icons.home), label: 'Home'),
+          const BottomNavigationBarItem(icon: Icon(Icons.dynamic_feed_outlined), activeIcon: Icon(Icons.dynamic_feed), label: 'Activity'),
           const BottomNavigationBarItem(icon: Icon(Icons.forum_outlined), activeIcon: Icon(Icons.forum), label: 'Community'),
           const BottomNavigationBarItem(icon: Icon(Icons.book_outlined), activeIcon: Icon(Icons.book), label: 'Library'),
           BottomNavigationBarItem(

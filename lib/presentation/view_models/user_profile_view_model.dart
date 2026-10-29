@@ -32,6 +32,7 @@ class UserProfileViewModel extends ChangeNotifier {
   List<QuoteEntity> _quotes = [];
   bool _isLoading = true;
   bool _isFollowing = false;
+  bool _followsMe = false; // apakah dia mengikuti kita
   bool _isTogglingFollow = false;
   String? _errorMessage;
 
@@ -54,6 +55,11 @@ class UserProfileViewModel extends ChangeNotifier {
   List<QuoteEntity> get quotes => _quotes;
   bool get isLoading => _isLoading;
   bool get isFollowing => _isFollowing;
+  bool get followsMe => _followsMe;
+
+  /// Menentukan tulisan tombol: Follow / Follow back / Following / Friends.
+  FollowRelation get relation =>
+      followRelation(iFollowThem: _isFollowing, theyFollowMe: _followsMe);
   bool get isTogglingFollow => _isTogglingFollow;
   String? get errorMessage => _errorMessage;
   void clearError() => _errorMessage = null;
@@ -73,6 +79,13 @@ class UserProfileViewModel extends ChangeNotifier {
         _profileRepository.getUserProfile(userId),
         _followRepository.getStats(userId),
         isMe ? Future.value(false) : _followRepository.isFollowing(userId),
+        // gagal memeriksa tidak boleh merusak profil: anggap dia belum mengikuti kita
+        isMe
+            ? Future.value(false)
+            : _followRepository.followsMe(userId).catchError((Object e) {
+                debugPrint('followsMe failed: $e');
+                return false;
+              }),
         _quoteRepository.fetchUserQuotes(userId).catchError((Object e) {
           debugPrint('Load user quotes failed: $e');
           return <QuoteEntity>[];
@@ -81,7 +94,8 @@ class UserProfileViewModel extends ChangeNotifier {
       _user = results[0] as UserEntity?;
       _stats = results[1] as ProfileStats;
       _isFollowing = results[2] as bool;
-      _quotes = results[3] as List<QuoteEntity>;
+      _followsMe = results[3] as bool;
+      _quotes = results[4] as List<QuoteEntity>;
     } catch (e) {
       debugPrint('Load profile $userId failed: $e');
       if (!silent || _user == null) {

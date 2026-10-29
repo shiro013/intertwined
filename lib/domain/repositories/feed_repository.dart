@@ -3,7 +3,8 @@ import '../../domain/entities/feed_activity_entity.dart';
 abstract class FeedRepository {
   /// Feed (FR-20): aktivitas Anda dan sesama anggota klub yang Anda ikuti
   /// (kutipan, review, repost) + diskusi di klub-klub tersebut, terbaru dulu.
-  Future<List<FeedActivityEntity>> fetchFeed({int limit = 40});
+  /// Berhalaman: [before] = ambil yang lebih lama dari waktu itu (item terakhir halaman sebelumnya).
+  Future<List<FeedActivityEntity>> fetchFeed({int limit = 20, DateTime? before});
 
   Future<void> postActivity(String userId, String activityType, {String? bookId, String? contentId, String? preview});
 
@@ -14,8 +15,4 @@ abstract class FeedRepository {
   /// Repost kutipan/review orang lain ke feed pribadi (FR-21). [type] = 'quote' atau 'review'.
   /// Mengembalikan false jika sudah pernah di-repost.
   Future<bool> repost({required String type, required String originalId, String? bookUuid, required String preview});
-
-  Future<void> followUser(String userId, String targetUserId);
-  Future<void> unfollowUser(String userId, String targetUserId);
-  Future<bool> isFollowing(String userId, String targetUserId);
 }

@@ -6,24 +6,24 @@ class NotificationRepositoryImpl implements NotificationRepository {
   final SupabaseClient _supabase = Supabase.instance.client;
 
   @override
-  Future<List<NotificationEntity>> getNotifications(String userId) async {
+  Future<List<NotificationEntity>> getNotifications(
+    String userId, {
+    int limit = 20,
+    DateTime? before,
+  }) async {
     try {
-      final response = await _supabase
-          .from('notifications')
-          .select()
-          .eq('user_id', userId)
-          .order('created_at', ascending: false)
-          .limit(100);
+      var query = _supabase.from('notifications').select().eq('user_id', userId);
+      if (before != null) {
+        query = query.lt('created_at', before.toUtc().toIso8601String());
+      }
+      final response = await query.order('created_at', ascending: false).limit(limit);
 
       final data = response as List;
       return data.map((item) {
         return NotificationEntity(
           id: item['id'],
           userId: item['user_id'],
-          type: NotificationType.values.firstWhere(
-            (e) => e.name == item['type'],
-            orElse: () => NotificationType.genreAlert,
-          ),
+          type: parseNotificationType(item['type']),
           content: (item['content'] ?? '').toString(),
           targetId: item['reference_id']?.toString(),
           createdAt: DateTime.parse(item['created_at']),
@@ -36,6 +36,17 @@ class NotificationRepositoryImpl implements NotificationRepository {
   }
 
   @override
+  Future<int> getUnreadCount(String userId) async {
+    final rows = await _supabase
+        .from('notifications')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('is_read', false)
+        .limit(100);
+    return (rows as List).length;
+  }
+
+  @override
   Future<void> markAsRead(String notificationId) async {
     await _supabase.from('notifications').update({'is_read': true}).eq('id', notificationId);
   }
@@ -43,16 +54,5 @@ class NotificationRepositoryImpl implements NotificationRepository {
   @override
   Future<void> markAllAsRead(String userId) async {
     await _supabase.from('notifications').update({'is_read': true}).eq('user_id', userId);
-  }
-
-  @override
-  Future<void> createNotification(String userId, NotificationType type, String content, {String? targetId}) async {
-    await _supabase.from('notifications').insert({
-      'user_id': userId,
-      'type': type.name,
-      'content': content,
-      'reference_id': targetId,
-      'is_read': false,
-    });
   }
 }

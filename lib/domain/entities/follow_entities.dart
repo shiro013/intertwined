@@ -28,6 +28,28 @@ class ProfileStats {
   }
 }
 
+/// Hubungan antara kita dan pemilik profil yang sedang dilihat.
+enum FollowRelation {
+  /// Tidak ada yang saling mengikuti -> tombol "Follow".
+  none,
+
+  /// Kita mengikuti dia, dia belum mengikuti kita -> "Following".
+  following,
+
+  /// Dia mengikuti kita, kita belum mengikuti dia -> "Follow back".
+  followedBy,
+
+  /// Saling mengikuti -> "Friends".
+  friends,
+}
+
+FollowRelation followRelation({required bool iFollowThem, required bool theyFollowMe}) {
+  if (iFollowThem && theyFollowMe) return FollowRelation.friends;
+  if (iFollowThem) return FollowRelation.following;
+  if (theyFollowMe) return FollowRelation.followedBy;
+  return FollowRelation.none;
+}
+
 /// Ringkasan singkat satu pengguna untuk daftar (followers, following, pencarian).
 class UserSummary {
   final String id;

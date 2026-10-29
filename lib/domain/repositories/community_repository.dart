@@ -40,9 +40,6 @@ abstract class CommunityRepository {
   /// Diskusi terbaru MILIK [userId] saja (bukan semua pengguna).
   Future<List<CommunityDiscussion>> fetchRecentDiscussions(String userId);
 
-  Future<void> toggleLike(String userId, String targetId, String targetType);
-
   /// Set eksplisit (idempotent) -> aman untuk optimistic UI.
   Future<void> setLike(String userId, String targetId, String targetType, bool liked);
-  Future<bool> hasLiked(String userId, String targetId, String targetType);
 }

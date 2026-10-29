@@ -18,14 +18,21 @@ class BookDetailViewModel extends ChangeNotifier {
   final QuoteRepository _quoteRepository;
   final FeedRepository _feedRepository;
   final VoidCallback? _onLibraryChanged;
+  final VoidCallback? _onFeedChanged; // halaman Activity perlu dimuat ulang
 
   BookDetailViewModel({
-    required this._bookRepository,
-    required this._communityRepository,
-    required this._quoteRepository,
-    required this._feedRepository,
-    this._onLibraryChanged,
-  });
+    required BookRepository bookRepository,
+    required CommunityRepository communityRepository,
+    required QuoteRepository quoteRepository,
+    required FeedRepository feedRepository,
+    VoidCallback? onLibraryChanged,
+    VoidCallback? onFeedChanged,
+  })  : _bookRepository = bookRepository,
+        _communityRepository = communityRepository,
+        _quoteRepository = quoteRepository,
+        _feedRepository = feedRepository,
+        _onLibraryChanged = onLibraryChanged,
+        _onFeedChanged = onFeedChanged;
 
   BookEntity? _book;
   String? _bookUuid; // uuid di tabel books (dipakai untuk quotes, reviews, grup)
@@ -96,7 +103,7 @@ class BookDetailViewModel extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('Error loading book details: $e');
-      _errorMessage = 'Gagal memuat buku: $e';
+      _errorMessage = 'Failed to load the book: $e';
     }
 
     _isLoading = false;
@@ -220,12 +227,14 @@ class BookDetailViewModel extends ChangeNotifier {
 
   Future<bool> saveReview(String text) async {
     final trimmed = text.trim();
-    final changed = trimmed != (_interaction?.review ?? '').trim();
+    // Feed hanya diposting saat review pertama kali berisi teks. Mengedit review
+    // tidak boleh membuat postingan feed baru setiap kali disimpan.
+    final hadText = (_interaction?.review ?? '').trim().isNotEmpty;
     final ok = await _run(
       () => _bookRepository.updateInteraction(_book!.id, review: trimmed),
       refreshReviews: true,
     );
-    if (ok && changed && trimmed.isNotEmpty) {
+    if (ok && !hadText && trimmed.isNotEmpty) {
       // id review dipakai agar review ini bisa di-repost orang lain
       final myId = currentUserId;
       String? reviewId;
@@ -252,7 +261,7 @@ class BookDetailViewModel extends ChangeNotifier {
   Future<void> toggleReviewLike(String reviewId) async {
     final userId = currentUserId;
     if (userId == null) {
-      _errorMessage = 'Kamu harus login dulu';
+      _errorMessage = 'You need to sign in first';
       notifyListeners();
       return;
     }
@@ -273,7 +282,7 @@ class BookDetailViewModel extends ChangeNotifier {
       debugPrint('Review like error: $e');
       final i = _reviews.indexWhere((r) => r.id == reviewId);
       if (i >= 0) _reviews[i] = before;
-      _errorMessage = 'Gagal menyimpan like';
+      _errorMessage = 'Could not save your like. Please try again.';
       notifyListeners();
     }
   }
@@ -290,7 +299,7 @@ class BookDetailViewModel extends ChangeNotifier {
     final uuid = _bookUuid;
     final userId = currentUserId;
     if (uuid == null || userId == null) {
-      _errorMessage = 'Kamu harus login dulu';
+      _errorMessage = 'You need to sign in first';
       notifyListeners();
       return false;
     }
@@ -300,7 +309,7 @@ class BookDetailViewModel extends ChangeNotifier {
       quoteId = await _quoteRepository.saveQuote(userId, uuid, text, pageNumber, tags);
     } catch (e) {
       debugPrint('Save quote error: $e');
-      _errorMessage = 'Gagal menyimpan quote: $e';
+      _errorMessage = 'Failed to save quote: $e';
       notifyListeners();
       return false;
     }
@@ -314,6 +323,7 @@ class BookDetailViewModel extends ChangeNotifier {
           bookUuid: uuid,
           preview: text.length > 140 ? '${text.substring(0, 140)}…' : text,
         );
+        _onFeedChanged?.call();
       } catch (e) {
         // Kutipan sudah tersimpan; gagal membagikan tidak membatalkannya.
         debugPrint('Share quote to feed failed: $e');
@@ -332,7 +342,7 @@ class BookDetailViewModel extends ChangeNotifier {
       _onLibraryChanged?.call();
     } catch (e) {
       debugPrint('Delete quote error: $e');
-      _errorMessage = 'Gagal menghapus quote';
+      _errorMessage = 'Could not delete the quote. Please try again.';
       notifyListeners();
     }
   }
@@ -353,6 +363,7 @@ class BookDetailViewModel extends ChangeNotifier {
         contentId: contentId,
         preview: short,
       );
+      _onFeedChanged?.call();
     } catch (e) {
       debugPrint('Post feed activity error: $e');
     }

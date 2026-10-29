@@ -49,6 +49,39 @@ class _MfaChallengeScreenState extends State<MfaChallengeScreen> {
       );
   }
 
+  /// HP hilang: kode pemulihan. Kode yang benar mematikan 2FA dan menyegarkan sesi,
+  /// jadi AuthGate tidak lagi meminta kode authenticator.
+  Future<void> _useRecovery(String code) async {
+    final vm = context.read<AuthViewModel>();
+    FocusScope.of(context).unfocus();
+
+    final ok = await vm.useRecoveryCode(code);
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (ok) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Recovery code accepted. Two-factor authentication is now off. '
+              'You can turn it back on in Privacy & Security.',
+            ),
+          ),
+        );
+      widget.onVerified();
+      return;
+    }
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(vm.errorMessage ?? 'That recovery code is not valid.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<AuthViewModel>();
@@ -83,6 +116,7 @@ class _MfaChallengeScreenState extends State<MfaChallengeScreen> {
                     isLoading: vm.isLoading,
                     onSubmit: _verify,
                     buttonLabel: 'Verify and continue',
+                    onUseRecoveryCode: _useRecovery,
                     footer: TextButton(
                       onPressed: vm.isLoading ? null : () => vm.signOut(),
                       child: const Text(

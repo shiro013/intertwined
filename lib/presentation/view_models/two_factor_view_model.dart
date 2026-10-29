@@ -18,10 +18,19 @@ class TwoFactorViewModel extends ChangeNotifier {
   String? _errorMessage;
   bool _disposed = false;
 
+  /// Kode pemulihan yang baru dibuat. Hanya ada di memori dan hanya ditampilkan
+  /// sekali; setelah pengguna menekan "Done" nilainya dibuang.
+  List<String>? _recoveryCodes;
+
+  /// Sisa kode pemulihan di server (null = belum diketahui / gagal dimuat).
+  int? _remainingCodes;
+
   TwoFactorStatus get status => _status;
   MfaEnrollment? get enrollment => _enrollment;
   bool get isBusy => _isBusy;
   String? get errorMessage => _errorMessage;
+  List<String>? get recoveryCodes => _recoveryCodes;
+  int? get remainingCodes => _remainingCodes;
   void clearError() => _errorMessage = null;
 
   @override
@@ -50,6 +59,19 @@ class TwoFactorViewModel extends ChangeNotifier {
     } catch (e) {
       _status = TwoFactorStatus.error;
       _errorMessage = AuthFlowException.from(e).message;
+    }
+    notifyListeners();
+    if (_status == TwoFactorStatus.enabled) await _loadRemaining();
+  }
+
+  /// Gagal (mis. sql/15 belum dijalankan) tidak boleh merusak layar: jumlahnya
+  /// saja yang tidak ditampilkan.
+  Future<void> _loadRemaining() async {
+    try {
+      _remainingCodes = await _repository.remainingRecoveryCodes();
+    } catch (e) {
+      debugPrint('Loading remaining recovery codes failed: $e');
+      _remainingCodes = null;
     }
     notifyListeners();
   }
@@ -89,8 +111,29 @@ class TwoFactorViewModel extends ChangeNotifier {
       _enrollment = null;
       _status = TwoFactorStatus.enabled;
       notifyListeners();
+      // Langsung buat kode pemulihan. Kalau gagal, 2FA tetap aktif dan pengguna
+      // bisa membuatnya dari layar ini (recoveryCodes == null menandakan gagal).
+      await createRecoveryCodes();
     }
     return ok;
+  }
+
+  /// Membuat 10 kode pemulihan baru (yang lama tidak berlaku lagi).
+  Future<bool> createRecoveryCodes() async {
+    final ok = await _run(() async {
+      _recoveryCodes = await _repository.generateRecoveryCodes();
+      _remainingCodes = _recoveryCodes!.length;
+    });
+    if (!ok) _recoveryCodes = null;
+    notifyListeners();
+    return ok;
+  }
+
+  /// Pengguna sudah menyimpan kodenya: buang dari memori.
+  Future<void> acknowledgeRecoveryCodes() async {
+    _recoveryCodes = null;
+    notifyListeners();
+    await _loadRemaining();
   }
 
   Future<void> cancelEnrollment() async {
@@ -107,6 +150,7 @@ class TwoFactorViewModel extends ChangeNotifier {
     final ok = await _run(() => _repository.disableMfa());
     if (ok) {
       _status = TwoFactorStatus.disabled;
+      _remainingCodes = null;
       notifyListeners();
     }
     return ok;

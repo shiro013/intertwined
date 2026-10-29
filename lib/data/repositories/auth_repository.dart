@@ -1,9 +1,15 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/constants/supabase_config.dart';
+
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
 enum AuthFailure {
   invalidCredentials,
   emailNotConfirmed,
@@ -14,7 +20,7 @@ enum AuthFailure {
   usernameTaken,
   emailTaken,
   network,
-    unavailable,
+  unavailable,
   mfaCodeInvalid, // kode authenticator salah / kedaluwarsa
   mfaRequired, // aksi butuh sesi yang sudah lolos 2FA (AAL2)
   other,
@@ -32,18 +38,25 @@ class AuthFlowException implements Exception {
   const AuthFlowException(this.kind, this.message, {this.email});
 
   const AuthFlowException.invalidCredentials()
-      : this(
-          AuthFailure.invalidCredentials,
-          'Incorrect username/email or password.',
-        );
+    : this(
+        AuthFailure.invalidCredentials,
+        'Incorrect username/email or password.',
+      );
 
   factory AuthFlowException.from(Object error) {
     if (error is AuthFlowException) return error;
 
-    if (error is SocketException) {
+    if (error is SocketException || error is http.ClientException) {
       return const AuthFlowException(
         AuthFailure.network,
         'No internet connection. Please check your network and try again.',
+      );
+    }
+
+    if (error is TimeoutException) {
+      return const AuthFlowException(
+        AuthFailure.network,
+        'The server took too long to respond. Please try again.',
       );
     }
 
@@ -64,14 +77,16 @@ class AuthFlowException implements Exception {
           'Username login is not available right now. Please sign in with your email instead.',
         );
       }
-      if (error.status == 401 || error.status == 400) return _invalidCredentials();
+      if (error.status == 401 || error.status == 400) {
+        return _invalidCredentials();
+      }
       return const AuthFlowException(
         AuthFailure.other,
         'Something went wrong. Please try again.',
       );
     }
 
-        if (error is AuthException) {
+    if (error is AuthException) {
       final code = (error.code ?? '').toLowerCase();
       final msg = error.message.toLowerCase();
 
@@ -96,7 +111,8 @@ class AuthFlowException implements Exception {
           'Please confirm your authenticator code first.',
         );
       }
-      if (code == 'mfa_totp_enroll_not_enabled' || code == 'mfa_totp_verify_not_enabled') {
+      if (code == 'mfa_totp_enroll_not_enabled' ||
+          code == 'mfa_totp_verify_not_enabled') {
         return const AuthFlowException(
           AuthFailure.unavailable,
           'Two-factor authentication is not enabled on the server yet.',
@@ -109,11 +125,12 @@ class AuthFlowException implements Exception {
         );
       }
 
-
-      if (code == 'invalid_credentials' || msg.contains('invalid login credentials')) {
+      if (code == 'invalid_credentials' ||
+          msg.contains('invalid login credentials')) {
         return _invalidCredentials();
       }
-      if (code == 'email_not_confirmed' || msg.contains('email not confirmed')) {
+      if (code == 'email_not_confirmed' ||
+          msg.contains('email not confirmed')) {
         return const AuthFlowException(
           AuthFailure.emailNotConfirmed,
           'Please verify your email first.',
@@ -141,19 +158,24 @@ class AuthFlowException implements Exception {
           'Enter the verification code we emailed you.',
         );
       }
-      if (code == 'same_password' || msg.contains('different from the old password')) {
+      if (code == 'same_password' ||
+          msg.contains('different from the old password')) {
         return const AuthFlowException(
           AuthFailure.samePassword,
           'Your new password must be different from your current one.',
         );
       }
-      if (code == 'weak_password' || msg.contains('weak') || msg.contains('at least')) {
+      if (code == 'weak_password' ||
+          msg.contains('weak') ||
+          msg.contains('at least')) {
         return const AuthFlowException(
           AuthFailure.weakPassword,
           'That password is too weak. Use at least 8 characters with letters and numbers.',
         );
       }
-      if (code == 'user_already_exists' || code == 'email_exists' || msg.contains('already registered')) {
+      if (code == 'user_already_exists' ||
+          code == 'email_exists' ||
+          msg.contains('already registered')) {
         return const AuthFlowException(
           AuthFailure.emailTaken,
           'That email is already registered. Try signing in or resetting your password.',
@@ -179,9 +201,9 @@ class AuthFlowException implements Exception {
       const AuthFlowException.invalidCredentials();
 
   static AuthFlowException _rateLimited() => const AuthFlowException(
-        AuthFailure.rateLimited,
-        'Too many attempts. Please wait a few minutes and try again.',
-      );
+    AuthFailure.rateLimited,
+    'Too many attempts. Please wait a few minutes and try again.',
+  );
 
   @override
   String toString() => message;
@@ -276,7 +298,10 @@ class AuthRepository {
   }) async {
     try {
       if (identifier.contains('@')) {
-        await _client.auth.signInWithPassword(email: identifier, password: password);
+        await _client.auth.signInWithPassword(
+          email: identifier,
+          password: password,
+        );
         return;
       }
 
@@ -352,29 +377,76 @@ class AuthRepository {
         'You need to be signed in to change your password.',
       );
     }
-        // Dicek lewat klien SEMENTARA (sesi hanya di memori), bukan sesi aplikasi.
-    // signInWithPassword di klien utama akan MENGGANTI sesi: pengguna 2FA turun
-    // dari AAL2 ke AAL1 dan terlempar ke layar kode di tengah proses.
-    final probe = GoTrueClient(
-      url: '${SupabaseConfig.supabaseUrl}/auth/v1',
-      headers: {
-        'apikey': SupabaseConfig.supabaseKey,
-        'Authorization': 'Bearer ${SupabaseConfig.supabaseKey}',
-      },
-      autoRefreshToken: false,
-    );
+    // Dicek lewat request HTTP langsung ke endpoint login Supabase, BUKAN lewat
+    // objek SDK apa pun:
+    //  - signInWithPassword di klien utama MENGGANTI sesi (pengguna 2FA turun ke AAL1);
+    //  - klien SDK kedua ikut memakai BroadcastChannel yang sama di web, sehingga
+    //    sign-in dan sign-out miliknya menimpa lalu menghapus sesi aplikasi
+    //    (pengguna terlempar ke layar login).
+    // HTTP biasa tidak menyentuh sesi aplikasi sama sekali.
+    final authUrl = '${SupabaseConfig.supabaseUrl}/auth/v1';
+    final headers = {
+      'apikey': SupabaseConfig.supabaseKey,
+      'Content-Type': 'application/json',
+    };
+
+    final http.Response response;
     try {
-      await probe.signInWithPassword(email: email, password: password);
+      response = await http.post(
+        Uri.parse('$authUrl/token?grant_type=password'),
+        headers: headers,
+        body: jsonEncode({'email': email, 'password': password}),
+      ).timeout(const Duration(seconds: 15));
     } catch (e) {
       throw AuthFlowException.from(e);
-    } finally {
-      try {
-        await probe.signOut(); // cabut sesi sementara itu di server
-      } catch (e) {
-        debugPrint('Probe sign out failed: $e');
-      }
-      probe.dispose();
     }
+
+    if (response.statusCode != 200) {
+      throw AuthFlowException.from(_authApiError(response));
+    }
+
+    // Password benar. Sesi yang baru terbentuk hanya untuk pengecekan: cabut (best effort).
+    try {
+      final body = jsonDecode(response.body);
+      final token = body is Map<String, dynamic>
+          ? body['access_token']?.toString()
+          : null;
+      if (token != null) {
+        await http.post(
+          Uri.parse('$authUrl/logout?scope=local'),
+          headers: {...headers, 'Authorization': 'Bearer $token'},
+        ).timeout(const Duration(seconds: 10));
+      }
+    } catch (e) {
+      debugPrint('Revoking the password-check session failed: $e');
+    }
+  }
+
+  /// Ubah respons error endpoint auth Supabase menjadi AuthApiException,
+  /// supaya AuthFlowException.from memetakannya ke pesan yang ramah.
+  AuthApiException _authApiError(http.Response response) {
+    var message = 'Authentication failed';
+    String? code;
+    try {
+      final body = jsonDecode(response.body);
+      if (body is Map<String, dynamic>) {
+        code = body['error_code']?.toString();
+        message =
+            (body['msg'] ??
+                    body['message'] ??
+                    body['error_description'] ??
+                    body['error'] ??
+                    message)
+                .toString();
+      }
+    } catch (_) {
+      // body bukan JSON: pakai pesan bawaan
+    }
+    return AuthApiException(
+      message,
+      statusCode: response.statusCode.toString(),
+      code: code,
+    );
   }
 
   /// Langkah 2: kirim kode ke email akun yang sedang login.
@@ -494,7 +566,8 @@ class AuthRepository {
   /// Login / langkah tambahan reset & ganti password: kode 6 digit dari app.
   /// Berhasil = sesi naik ke AAL2.
   Future<void> verifyMfaCode(String code) async {
-    final factorId = _localVerifiedTotp?.id ?? (await fetchVerifiedTotpFactor())?.id;
+    final factorId =
+        _localVerifiedTotp?.id ?? (await fetchVerifiedTotpFactor())?.id;
     if (factorId == null) {
       throw const AuthFlowException(
         AuthFailure.other,
@@ -502,7 +575,10 @@ class AuthRepository {
       );
     }
     try {
-      await _client.auth.mfa.challengeAndVerify(factorId: factorId, code: code.trim());
+      await _client.auth.mfa.challengeAndVerify(
+        factorId: factorId,
+        code: code.trim(),
+      );
     } catch (e) {
       throw AuthFlowException.from(e);
     }
@@ -550,7 +626,10 @@ class AuthRepository {
     required String code,
   }) async {
     try {
-      await _client.auth.mfa.challengeAndVerify(factorId: factorId, code: code.trim());
+      await _client.auth.mfa.challengeAndVerify(
+        factorId: factorId,
+        code: code.trim(),
+      );
     } catch (e) {
       throw AuthFlowException.from(e);
     }
@@ -579,6 +658,94 @@ class AuthRepository {
     } catch (e) {
       debugPrint('Refresh after disabling MFA failed: $e');
     }
+  }
+
+  // ====================================================== kode pemulihan 2FA
+  // Fungsi database ada di sql/15_mfa_recovery_codes.sql.
+
+  /// Membuat 10 kode pemulihan baru (yang lama otomatis tidak berlaku). Kode asli
+  /// HANYA dikembalikan sekali ini; di database yang tersimpan hanya hash-nya.
+  /// Server hanya mengizinkan dari sesi yang sudah lolos 2FA (AAL2).
+  Future<List<String>> generateRecoveryCodes() async {
+    try {
+      final result = await _client.rpc('generate_mfa_recovery_codes');
+      return (result as List).map((c) => c.toString()).toList();
+    } catch (e) {
+      throw _recoveryError(e);
+    }
+  }
+
+  /// Jumlah kode pemulihan yang belum terpakai (0 kalau 2FA mati).
+  Future<int> remainingRecoveryCodes() async {
+    try {
+      final result = await _client.rpc('mfa_recovery_codes_remaining');
+      return (result as num).toInt();
+    } catch (e) {
+      throw _recoveryError(e);
+    }
+  }
+
+  /// Memakai satu kode pemulihan saat HP hilang. Kode yang benar MEMATIKAN 2FA
+  /// untuk akun ini (Supabase tidak punya cara melewati kode authenticator), lalu
+  /// sesi disegarkan supaya aplikasi tidak lagi meminta kode.
+  Future<void> useRecoveryCode(String code) async {
+    final String status;
+    try {
+      final result = await _client.rpc('use_mfa_recovery_code', params: {'p_code': code});
+      status = result.toString();
+    } catch (e) {
+      throw _recoveryError(e);
+    }
+
+    switch (status) {
+      case 'ok':
+        break;
+      case 'locked':
+        throw const AuthFlowException(
+          AuthFailure.rateLimited,
+          'Too many incorrect recovery codes. Please wait 15 minutes and try again.',
+        );
+      case 'unavailable':
+        throw const AuthFlowException(
+          AuthFailure.other,
+          'This account does not have two-factor authentication turned on.',
+        );
+      default:
+        throw const AuthFlowException(
+          AuthFailure.mfaCodeInvalid,
+          'That recovery code is not valid. Check it and try again.',
+        );
+    }
+
+    // 2FA sudah mati di server; sinkronkan sesi lokal (faktor & level) supaya
+    // AuthGate berhenti meminta kode authenticator.
+    try {
+      await _client.auth.refreshSession();
+    } catch (e) {
+      debugPrint('Refresh after recovery code failed: $e');
+      throw const AuthFlowException(
+        AuthFailure.other,
+        'Your recovery code was accepted and two-factor authentication is now off. '
+        'Please sign in again.',
+      );
+    }
+  }
+
+  AuthFlowException _recoveryError(Object e) {
+    if (e is PostgrestException && e.code == '42501') {
+      return const AuthFlowException(
+        AuthFailure.mfaRequired,
+        'Please enter the code from your authenticator app first.',
+      );
+    }
+    if (e is PostgrestException && (e.code == '42883' || e.code == 'PGRST202')) {
+      // fungsi belum dibuat di database (sql/15 belum dijalankan)
+      return const AuthFlowException(
+        AuthFailure.unavailable,
+        'Recovery codes are not set up on the server yet.',
+      );
+    }
+    return AuthFlowException.from(e);
   }
 
   // ============================================================== hapus akun
@@ -630,7 +797,8 @@ class AuthRepository {
         'Please sign in again, enter your authenticator code, then retry.',
       );
     }
-    if (e.code == 'PGRST202' || message.contains('could not find the function')) {
+    if (e.code == 'PGRST202' ||
+        message.contains('could not find the function')) {
       return const AuthFlowException(
         AuthFailure.unavailable,
         'Account deletion is not set up on the server yet. Please contact the Intertwined team.',

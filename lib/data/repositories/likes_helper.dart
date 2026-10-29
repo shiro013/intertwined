@@ -1,11 +1,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/utils/like_target.dart';
 import '../../domain/entities/community_entities.dart';
 
 /// Hitung like + apakah user saat ini sudah like, untuk banyak target sekaligus
-/// (satu query). `likes` bersifat polymorphic (target_type + target_id) sehingga
-/// tidak bisa di-embed lewat relasi PostgREST.
+/// (satu query). Tabel `likes` punya satu kolom per jenis target (quote_id, review_id,
+/// discussion_id); kolomnya dipilih lewat [likeColumnFor].
 ///
 /// Jika query gagal (mis. RLS), kembalikan map kosong supaya halaman tetap tampil.
 Future<Map<String, LikeInfo>> fetchLikeInfo(
@@ -16,16 +17,16 @@ Future<Map<String, LikeInfo>> fetchLikeInfo(
   if (ids.isEmpty) return {};
   try {
     final me = client.auth.currentUser?.id;
+    final column = likeColumnFor(targetType);
     final rows = await client
         .from('likes')
-        .select('target_id, user_id')
-        .eq('target_type', targetType)
-        .inFilter('target_id', ids);
+        .select('$column, user_id')
+        .inFilter(column, ids);
 
     final counts = <String, int>{};
     final mine = <String>{};
     for (final row in rows) {
-      final targetId = row['target_id'].toString();
+      final targetId = row[column].toString();
       counts[targetId] = (counts[targetId] ?? 0) + 1;
       if (me != null && row['user_id'].toString() == me) mine.add(targetId);
     }

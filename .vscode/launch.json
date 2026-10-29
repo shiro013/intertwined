@@ -1,0 +1,24 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Intertwined (debug)",
+            "request": "launch",
+            "type": "dart",
+            "args": ["--dart-define-from-file=env.json"]
+        },
+        {
+            "name": "Intertwined (debug + device preview)",
+            "request": "launch",
+            "type": "dart",
+            "args": ["--dart-define-from-file=env.json", "--dart-define=DEVICE_PREVIEW=true"]
+        },
+        {
+            "name": "Intertwined (release)",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "release",
+            "args": ["--dart-define-from-file=env.json"]
+        }
+    ]
+}

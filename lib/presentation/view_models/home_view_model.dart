@@ -1,34 +1,66 @@
-import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import 'dart:async';
 
+import 'package:flutter/material.dart';
+
+import '../../core/utils/book_category.dart';
 import '../../domain/entities/book_entity.dart';
-import '../../domain/entities/feed_activity_entity.dart';
 import '../../domain/entities/quote_entity.dart';
 import '../../domain/repositories/book_repository.dart';
 import '../../domain/repositories/feed_repository.dart';
+import 'feed_view_model.dart' show FeedActionResult;
 
-/// Hasil aksi share/repost ke feed.
-enum FeedActionResult { done, alreadyDone, failed }
+// quotes_screen.dart memakai FeedActionResult lewat import home_view_model.dart.
+export 'feed_view_model.dart' show FeedActionResult;
 
 class HomeViewModel extends ChangeNotifier {
   final BookRepository _bookRepository;
   final FeedRepository _feedRepository;
 
-  HomeViewModel(this._bookRepository, this._feedRepository);
+  /// Dipanggil setelah kutipan dibagikan / di-repost, supaya halaman Activity
+  /// tahu feed-nya perlu dimuat ulang.
+  final VoidCallback? _onFeedChanged;
+
+  HomeViewModel(
+    this._bookRepository,
+    this._feedRepository, {
+    VoidCallback? onFeedChanged,
+  }) : _onFeedChanged = onFeedChanged;
 
   List<BookEntity> _books = [];
   List<BookEntity> _recommendedBooks = []; // disimpan untuk dipulihkan saat pencarian dihapus
   List<BookEntity> _trendingBooks = [];
-  List<FeedActivityEntity> _feedActivities = [];
   String _selectedCategory = 'All';
-  bool _isLoading = false;
+  // Tiap bagian Home dimuat sendiri-sendiri (paralel) dan punya status sendiri,
+  // jadi bagian yang cepat langsung tampil tanpa menunggu yang lambat.
+  bool _loadingBooks = false;
+  bool _loadingTrending = false;
+  String? _trendingError;
+  int _booksToken = 0; // mengabaikan hasil lama kalau ada muat-ulang yang lebih baru
+  int _trendingToken = 0;
+  static const Duration _booksTimeout = Duration(seconds: 25);
+  static const Duration _sectionTimeout = Duration(seconds: 15);
+
+  // Chip kategori memuat bukunya sendiri dari Google Books (bukan menyaring rekomendasi
+  // yang kebetulan sudah dimuat), dan hasilnya disimpan per kategori.
+  final Map<String, List<BookEntity>> _categoryBooks = {};
+  final Map<String, int> _categoryNextPage = {}; // halaman berikutnya yang akan diminta
+  final Map<String, bool> _categoryHasMore = {};
+  bool _loadingCategory = false;
+  bool _loadingMoreCategory = false;
+  String? _categoryError;
+  String? _categoryMoreError;
+  int _categoryToken = 0;
+
+  /// Batas halaman per kategori (40 buku per halaman) supaya kuota Google Books
+  /// tidak habis oleh satu pengguna yang menggulir tanpa henti.
+  static const int _maxCategoryPages = 25;
+
   String? _errorMessage;
+  String? _booksNotice; // masalah layanan buku (Google Books), tampil sebagai banner
   Timer? _searchDebounce;
 
-  // Pencarian punya status sendiri. JANGAN pakai _isLoading: HomeScreen mengganti
-  // seluruh halaman (termasuk kolom search) dengan skeleton saat _isLoading = true,
-  // sehingga kolom search hancur dan terlihat seperti "keluar dari search".
+  // Pencarian punya status sendiri (_isSearching), terpisah dari status muat tiap
+  // bagian Home, supaya kolom search tidak ikut berubah saat Home sedang memuat.
   String _searchQuery = '';
   bool _isSearching = false;
   int _searchToken = 0; // mengabaikan respons lama kalau user sudah mengetik hal lain
@@ -39,44 +71,102 @@ class HomeViewModel extends ChangeNotifier {
 
   List<BookEntity> get books => _books;
   List<BookEntity> get trendingBooks => _trendingBooks;
-  List<FeedActivityEntity> get feedActivities => _feedActivities;
   String get selectedCategory => _selectedCategory;
-  bool get isLoading => _isLoading;
-  String? get errorMessage => _errorMessage;
+  bool get isLoadingBooks => _loadingBooks;
+  bool get isLoadingTrending => _loadingTrending;
+  bool get isLoading => _loadingBooks || _loadingTrending;
+  String? get trendingError => _trendingError;
+  bool get isLoadingCategory => _loadingCategory;
+  String? get categoryError => _categoryError;
+  String? get categoryMoreError => _categoryMoreError;
 
+  /// Masih ada halaman berikutnya untuk kategori yang dipilih (dan aman diminta).
+  bool get canLoadMoreCategory =>
+      _selectedCategory != 'All' &&
+      !isSearchActive &&
+      !_loadingCategory &&
+      !_loadingMoreCategory &&
+      _categoryMoreError == null &&
+      (_categoryHasMore[_selectedCategory] ?? false);
+
+  /// Tampilkan baris spinner / Retry di bawah kotak buku kategori.
+  bool get showCategoryFooter =>
+      _selectedCategory != 'All' &&
+      !isSearchActive &&
+      filteredBooks.isNotEmpty &&
+      ((_categoryHasMore[_selectedCategory] ?? false) || _categoryMoreError != null);
+
+  /// true = kotak buku belum punya isi dan sedang dimuat (tampilkan skeleton).
+  bool get showGridSkeleton {
+    if (filteredBooks.isNotEmpty || isSearchActive) return false;
+    return _selectedCategory == 'All' ? _loadingBooks : _loadingCategory;
+  }
+  String? get errorMessage => _errorMessage;
+  String? get booksNotice => _booksNotice;
+
+  /// Muat rekomendasi dan trending SECARA PARALEL. Masing-masing punya timeout dan
+  /// pesan error sendiri; satu yang gagal tidak mengganggu yang lain.
+  /// (Feed komunitas sekarang ada di halaman Activity, lihat FeedViewModel.)
   Future<void> loadHomeData() async {
-    _isLoading = true;
-    _errorMessage = null;
+    await Future.wait([_loadRecommended(), _loadTrending()]);
+  }
+
+  Future<void> _loadRecommended() async {
+    final token = ++_booksToken;
+    _loadingBooks = true;
     notifyListeners();
     try {
-      // Fix: Execute separately instead of Future.wait to isolate failures
-      try {
-        _recommendedBooks = await _bookRepository.getRecommendedBooks();
-        // jangan timpa hasil pencarian yang sedang tampil
-        if (!isSearchActive) _books = _recommendedBooks;
-      } catch (e) {
-        debugPrint('Recommended books failed: $e');
-      }
-
-      try {
-        _trendingBooks = await _bookRepository.getTrendingBooks();
-      } catch (e) {
-        debugPrint('Trending books failed: $e');
-      }
-
-      try {
-        _feedActivities = await _feedRepository.fetchFeed();
-      } catch (e) {
-        debugPrint('Feed failed: $e');
-      }
+      final books =
+          await _bookRepository.getRecommendedBooks().timeout(_booksTimeout);
+      if (token != _booksToken) return;
+      _recommendedBooks = books;
+      _booksNotice = null;
+      // jangan timpa hasil pencarian yang sedang tampil
+      if (!isSearchActive) _books = _recommendedBooks;
+    } on BookServiceException catch (e) {
+      if (token != _booksToken) return;
+      debugPrint('Recommended books failed: ${e.message}');
+      _recommendedBooks = e.partial;
+      _booksNotice = e.message;
+      if (!isSearchActive) _books = _recommendedBooks;
     } catch (e) {
-      _errorMessage = 'Failed to load home data: $e';
-      debugPrint('General home load error: $e');
+      if (token != _booksToken) return;
+      debugPrint('Recommended books failed: $e');
+      _booksNotice = e is TimeoutException
+          ? 'Loading recommendations took too long. Check your connection and try again.'
+          : 'Could not load recommendations. Please try again.';
     } finally {
-      _isLoading = false;
-      notifyListeners();
+      if (token == _booksToken) {
+        _loadingBooks = false;
+        notifyListeners();
+      }
     }
   }
+
+  Future<void> _loadTrending() async {
+    final token = ++_trendingToken;
+    _loadingTrending = true;
+    _trendingError = null;
+    notifyListeners();
+    try {
+      final books =
+          await _bookRepository.getTrendingBooks().timeout(_sectionTimeout);
+      if (token != _trendingToken) return;
+      _trendingBooks = books;
+    } catch (e) {
+      if (token != _trendingToken) return;
+      debugPrint('Trending books failed: $e');
+      _trendingError = 'Could not load trending books.';
+    } finally {
+      if (token == _trendingToken) {
+        _loadingTrending = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Tombol "Retry" di bagian Trending.
+  Future<void> retryTrending() => _loadTrending();
 
   /// Dipanggil setiap huruf diketik (di-debounce 500 ms).
   Future<void> searchBooks(String query) async {
@@ -88,6 +178,7 @@ class HomeViewModel extends ChangeNotifier {
       _searchToken++;
       _isSearching = false;
       _errorMessage = null;
+      _selectedCategory = 'All';
       _books = _recommendedBooks;
       notifyListeners();
       return;
@@ -124,7 +215,9 @@ class HomeViewModel extends ChangeNotifier {
     } catch (e) {
       if (token != _searchToken) return;
       _books = [];
-      _errorMessage = 'Search failed: ${e.toString().replaceFirst('Exception: ', '')}';
+            _errorMessage = e is BookServiceException
+          ? e.message
+          : 'Search failed: ${e.toString().replaceFirst('Exception: ', '')}';
       debugPrint('Error searching books: $e');
     } finally {
       if (token == _searchToken) {
@@ -134,14 +227,114 @@ class HomeViewModel extends ChangeNotifier {
     }
   }
 
+  /// Chip kategori. Tanpa pencarian: buku kategori itu diambil dari Google Books.
+  /// Saat pencarian aktif: hasil pencarian yang sudah ada disaring di tempat.
   void filterByCategory(String category) {
     _selectedCategory = category;
+    _categoryError = null;
+    _categoryMoreError = null;
+    _categoryToken++; // membatalkan pemuatan kategori sebelumnya yang masih berjalan
+    _loadingCategory = false;
+    _loadingMoreCategory = false;
+
+    final needsLoad =
+        category != 'All' && !isSearchActive && !_categoryBooks.containsKey(category);
     notifyListeners();
+    if (needsLoad) unawaited(_loadCategory(category));
+  }
+
+  Future<void> _loadCategory(String category) async {
+    final token = ++_categoryToken;
+    _loadingCategory = true;
+    _categoryError = null;
+    notifyListeners();
+    try {
+      final books =
+          await _bookRepository.getBooksByCategory(category).timeout(_booksTimeout);
+      if (token != _categoryToken) return;
+      // kosong tidak disimpan, supaya mengetuk chip lagi mencoba ulang
+      if (books.isNotEmpty) {
+        _categoryBooks[category] = List<BookEntity>.of(books);
+        _categoryNextPage[category] = 1;
+        _categoryHasMore[category] = _maxCategoryPages > 1;
+      }
+    } on BookServiceException catch (e) {
+      if (token != _categoryToken) return;
+      debugPrint('Category "$category" failed: ${e.message}');
+      _categoryError = e.message;
+    } catch (e) {
+      if (token != _categoryToken) return;
+      debugPrint('Category "$category" failed: $e');
+      _categoryError = e is TimeoutException
+          ? 'Loading books took too long. Check your connection and try again.'
+          : 'Could not load books for this category. Please try again.';
+    } finally {
+      if (token == _categoryToken) {
+        _loadingCategory = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Tombol "Retry" di kotak buku saat kategori gagal dimuat.
+  Future<void> retryCategory() => _loadCategory(_selectedCategory);
+
+  /// Halaman berikutnya untuk kategori yang dipilih (dipanggil saat daftar digulir
+  /// mendekati ujung, dan oleh tombol Retry di footer). Berhenti kalau satu halaman
+  /// tidak menambah buku baru, atau batas halaman tercapai.
+  Future<void> loadMoreCategory() async {
+    final category = _selectedCategory;
+    final list = _categoryBooks[category];
+    if (category == 'All' || isSearchActive || list == null || list.isEmpty) return;
+    if (_loadingCategory || _loadingMoreCategory) return;
+    if (!(_categoryHasMore[category] ?? false)) return;
+
+    final page = _categoryNextPage[category] ?? 1;
+    final token = _categoryToken;
+    _loadingMoreCategory = true;
+    _categoryMoreError = null;
+    notifyListeners();
+
+    try {
+      final more = await _bookRepository
+          .getBooksByCategory(category, page: page)
+          .timeout(_booksTimeout);
+      if (token != _categoryToken) return;
+      final known = list.map((b) => b.id).toSet();
+      final fresh = more.where((b) => known.add(b.id)).toList();
+      list.addAll(fresh);
+      _categoryNextPage[category] = page + 1;
+      _categoryHasMore[category] = fresh.isNotEmpty && page + 1 < _maxCategoryPages;
+    } on BookServiceException catch (e) {
+      if (token != _categoryToken) return;
+      debugPrint('Category "$category" page $page failed: ${e.message}');
+      _categoryMoreError = e.message;
+    } catch (e) {
+      if (token != _categoryToken) return;
+      debugPrint('Category "$category" page $page failed: $e');
+      _categoryMoreError = e is TimeoutException
+          ? 'Loading more books took too long.'
+          : 'Could not load more books.';
+    } finally {
+      if (token == _categoryToken) {
+        _loadingMoreCategory = false;
+        notifyListeners();
+      }
+    }
   }
 
   List<BookEntity> get filteredBooks {
     if (_selectedCategory == 'All') return _books;
-    return _books.where((b) => b.category == _selectedCategory).toList();
+    if (isSearchActive) {
+      return _books
+          .where((b) => bookMatchesCategory(
+                _selectedCategory,
+                category: b.category,
+                description: b.description,
+              ))
+          .toList();
+    }
+    return _categoryBooks[_selectedCategory] ?? const [];
   }
 
   Future<void> loadBooks() async {
@@ -154,47 +347,27 @@ class HomeViewModel extends ChangeNotifier {
     super.dispose();
   }
 
-  // ------------------------------------------------------ feed: share & repost
-
-  String? get currentUserId => Supabase.instance.client.auth.currentUser?.id;
+  // ------------------------------------------------------ share & repost kutipan
 
   String _shorten(String text) => text.length > 140 ? '${text.substring(0, 140)}…' : text;
 
-    /// Tarik-untuk-refresh di Home: rekomendasi, trending, dan feed, tanpa skeleton.
+  /// Tarik-untuk-refresh di Home: bagian-bagian Home dimuat ulang serentak, dan
+  /// kategori yang sedang dipilih ikut diambil ulang.
   Future<void> refreshHome() async {
-    try {
-      _recommendedBooks = await _bookRepository.getRecommendedBooks();
-      if (!isSearchActive) _books = _recommendedBooks;
-    } catch (e) {
-      debugPrint('Refresh recommended failed: $e');
-    }
-    try {
-      _trendingBooks = await _bookRepository.getTrendingBooks();
-    } catch (e) {
-      debugPrint('Refresh trending failed: $e');
-    }
-    try {
-      _feedActivities = await _feedRepository.fetchFeed();
-    } catch (e) {
-      debugPrint('Refresh feed failed: $e');
-    }
-    notifyListeners();
-  }
-
-  /// Muat ulang feed tanpa spinner halaman.
-  Future<void> refreshFeed() async {
-    try {
-      _feedActivities = await _feedRepository.fetchFeed();
-      notifyListeners();
-    } catch (e) {
-      debugPrint('Feed refresh failed: $e');
-    }
+    _categoryBooks.clear();
+    _categoryNextPage.clear();
+    _categoryHasMore.clear();
+    final category = _selectedCategory;
+    await Future.wait([
+      loadHomeData(),
+      if (category != 'All' && !isSearchActive) _loadCategory(category),
+    ]);
   }
 
   Future<FeedActionResult> _feedAction(Future<bool> Function() action) async {
     try {
       final created = await action();
-      if (created) await refreshFeed();
+      if (created) _onFeedChanged?.call();
       return created ? FeedActionResult.done : FeedActionResult.alreadyDone;
     } catch (e) {
       debugPrint('Feed action failed: $e');
@@ -221,22 +394,6 @@ class HomeViewModel extends ChangeNotifier {
         originalId: quote.id,
         bookUuid: quote.bookId,
         preview: _shorten(quote.text),
-      ),
-    );
-  }
-
-  /// Repost kutipan/review dari kartu feed (FR-21).
-  Future<FeedActionResult> repostActivity(FeedActivityEntity activity) {
-    final originalId = activity.originalContentId;
-    if (originalId == null || !activity.canBeReposted) {
-      return Future.value(FeedActionResult.failed);
-    }
-    return _feedAction(
-      () => _feedRepository.repost(
-        type: activity.activityType == 'share_quote' ? 'quote' : 'review',
-        originalId: originalId,
-        bookUuid: activity.bookId,
-        preview: activity.contentPreview ?? '',
       ),
     );
   }

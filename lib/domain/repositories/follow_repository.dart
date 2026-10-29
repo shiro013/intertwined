@@ -4,6 +4,9 @@ abstract class FollowRepository {
   /// Apakah pengguna yang sedang login mengikuti [targetUserId].
   Future<bool> isFollowing(String targetUserId);
 
+  /// Apakah [targetUserId] mengikuti pengguna yang sedang login (untuk tombol "Follow back").
+  Future<bool> followsMe(String targetUserId);
+
   /// Idempotent: mengikuti dua kali tidak error.
   Future<void> follow(String targetUserId);
 

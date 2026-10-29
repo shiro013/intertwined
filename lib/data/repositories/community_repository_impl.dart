@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../domain/entities/community_entities.dart';
 import '../../domain/repositories/community_repository.dart';
 import '../models/book_model.dart';
+import '../../core/utils/like_target.dart';
 import 'likes_helper.dart';
 
 class CommunityRepositoryImpl implements CommunityRepository {
@@ -11,7 +12,7 @@ class CommunityRepositoryImpl implements CommunityRepository {
   // `group_members(count)` / `comments(count)` = jumlah baris relasi (PostgREST embedded count)
   static const String _groupSelect = '*, books(cover_url), group_members(count)';
   static const String _discussionSelect =
-      '*, profiles(username), groups(name), comments(count)';
+      '*, profiles(username, avatar_url), groups(name), comments(count)';
 
   /// Bentuk hasil embedded count: `[{count: 3}]`
   int _embeddedCount(dynamic embedded) {
@@ -43,6 +44,7 @@ class CommunityRepositoryImpl implements CommunityRepository {
       groupName: group?['name']?.toString(),
       userId: row['user_id'].toString(),
       username: profile?['username']?.toString() ?? 'Unknown',
+      avatarUrl: profile?['avatar_url']?.toString(),
       content: row['content']?.toString() ?? '',
       createdAt: DateTime.tryParse(row['created_at']?.toString() ?? '') ?? DateTime.now(),
       replyCount: _embeddedCount(row['comments']),
@@ -107,7 +109,7 @@ class CommunityRepositoryImpl implements CommunityRepository {
     if (existing != null) return existing;
 
     final user = _supabase.auth.currentUser;
-    if (user == null) throw Exception('Kamu harus login dulu');
+    if (user == null) throw Exception('You need to sign in first');
 
         final Map<String, dynamic> inserted;
     try {
@@ -137,7 +139,7 @@ class CommunityRepositoryImpl implements CommunityRepository {
   @override
   Future<CommunityGroup> createGroup({required String name, String description = ''}) async {
     final user = _supabase.auth.currentUser;
-    if (user == null) throw Exception('Kamu harus login dulu');
+    if (user == null) throw Exception('You need to sign in first');
 
     final clean = name.trim().replaceAll(RegExp(r'\s+'), ' ');
 
@@ -155,15 +157,23 @@ class CommunityRepositoryImpl implements CommunityRepository {
         .maybeSingle();
     if (existing != null) throw const ClubNameTakenException();
 
-    final inserted = await _supabase
-        .from('groups')
-        .insert({
-          'name': clean,
-          'description': description.trim(),
-          'created_by': user.id, // book_id sengaja kosong: klub topik
-        })
-        .select(_groupSelect)
-        .single();
+    final Map<String, dynamic> inserted;
+    try {
+      inserted = await _supabase
+          .from('groups')
+          .insert({
+            'name': clean,
+            'description': description.trim(),
+            'created_by': user.id, // book_id sengaja kosong: klub topik
+          })
+          .select(_groupSelect)
+          .single();
+    } on PostgrestException catch (e) {
+      // 23505 = unique_violation: dua orang membuat nama yang sama bersamaan
+      // (pengecekan di atas tidak atomik; indeks unik di sql/10 yang menjaganya).
+      if (e.code == '23505') throw const ClubNameTakenException();
+      rethrow;
+    }
 
     await joinGroup(user.id, inserted['id'].toString(), role: 'admin');
     return _groupFromRow(inserted).copyWith(memberCount: 1);
@@ -194,41 +204,23 @@ class CommunityRepositoryImpl implements CommunityRepository {
   // ------------------------------------------------------------------- likes
 
   @override
-  Future<void> toggleLike(String userId, String targetId, String targetType) async {
-    final liked = await hasLiked(userId, targetId, targetType);
-    await setLike(userId, targetId, targetType, !liked);
-  }
-
-  @override
   Future<void> setLike(String userId, String targetId, String targetType, bool liked) async {
+    final column = likeColumnFor(targetType);
     if (liked) {
-      // PK (user_id, target_id, target_type) -> aman kalau terpanggil dua kali
-      await _supabase.from('likes').upsert(
-        {
-          'user_id': userId,
-          'target_id': targetId,
-          'target_type': targetType,
-        },
-        onConflict: 'user_id,target_id,target_type',
-        ignoreDuplicates: true,
-      );
+      // Bukan upsert: indeks uniknya parsial (WHERE kolom IS NOT NULL) sehingga tidak
+      // bisa dipakai ON CONFLICT lewat PostgREST. Like ganda ditolak indeks dengan
+      // kode 23505 (unique_violation); itu berarti "sudah di-like" dan dianggap berhasil.
+      try {
+        await _supabase.from('likes').insert({'user_id': userId, column: targetId});
+      } on PostgrestException catch (e) {
+        if (e.code != '23505') rethrow;
+      }
     } else {
       await _supabase
           .from('likes')
           .delete()
-          .match({'user_id': userId, 'target_id': targetId, 'target_type': targetType});
+          .match({'user_id': userId, column: targetId});
     }
-  }
-
-  @override
-  Future<bool> hasLiked(String userId, String targetId, String targetType) async {
-    final response = await _supabase
-        .from('likes')
-        .select('user_id')
-        .match({'user_id': userId, 'target_id': targetId, 'target_type': targetType})
-        .limit(1)
-        .maybeSingle();
-    return response != null;
   }
 
   // -------------------------------------------------------------- discussions
@@ -291,7 +283,7 @@ class CommunityRepositoryImpl implements CommunityRepository {
   Future<List<CommunityComment>> fetchComments(String discussionId) async {
     final rows = await _supabase
         .from('comments')
-        .select('*, profiles(username)')
+        .select('*, profiles(username, avatar_url)')
         .eq('discussion_id', discussionId)
         .order('created_at', ascending: true);
 
@@ -302,6 +294,7 @@ class CommunityRepositoryImpl implements CommunityRepository {
         discussionId: comment['discussion_id'].toString(),
         userId: comment['user_id'].toString(),
         username: profile?['username']?.toString() ?? 'Unknown',
+        avatarUrl: profile?['avatar_url']?.toString(),
         content: comment['content']?.toString() ?? '',
         parentCommentId: comment['parent_comment_id']?.toString(),
         createdAt: DateTime.tryParse(comment['created_at']?.toString() ?? '') ?? DateTime.now(),

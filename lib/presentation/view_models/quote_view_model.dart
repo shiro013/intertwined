@@ -148,7 +148,7 @@ class QuoteViewModel extends ChangeNotifier {
   Future<bool> addQuote(String bookId, String text, int pageNumber, List<String> tags) async {
     final userId = currentUserId;
     if (userId == null) {
-      _errorMessage = 'Kamu harus login dulu';
+      _errorMessage = 'You need to sign in first';
       notifyListeners();
       return false;
     }

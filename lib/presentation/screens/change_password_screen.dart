@@ -115,6 +115,21 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     setState(() => _step = _Step.newPassword);
   }
 
+  /// HP hilang: kode pemulihan. Kode yang benar mematikan 2FA, jadi langkah
+  /// authenticator tidak diperlukan lagi dan langsung lanjut ke password baru.
+  Future<void> _useRecovery(String code) async {
+    final vm = context.read<AuthViewModel>();
+    FocusScope.of(context).unfocus();
+    final ok = await vm.useRecoveryCode(code);
+    if (!mounted) return;
+    if (!ok) {
+      _snack(vm.errorMessage ?? 'That recovery code is not valid.', error: true);
+      return;
+    }
+    _snack('Recovery code accepted. Two-factor authentication is now off.');
+    setState(() => _step = _Step.newPassword);
+  }
+
   /// Langkah 3: simpan password baru.
   Future<void> _save() async {
     if (!_newKey.currentState!.validate()) return;
@@ -162,6 +177,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                 controller: _mfaController,
                 isLoading: vm.isLoading,
                 onSubmit: _verifyMfa,
+                onUseRecoveryCode: _useRecovery,
               ),
 
             _Step.newPassword => _newStep(vm),

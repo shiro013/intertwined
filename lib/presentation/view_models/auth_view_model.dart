@@ -125,7 +125,8 @@ class AuthViewModel extends ChangeNotifier {
     try {
       final available = await _repository.isUsernameAvailable(username);
       if (available == false) {
-        _errorMessage = 'That username is already taken. Please pick another one.';
+        _errorMessage = 'That username is already taken. If it is yours from an '
+            'unfinished sign-up, sign in with your email and password to enter the code.';
         return SignUpOutcome.failed;
       }
 
@@ -210,6 +211,10 @@ class AuthViewModel extends ChangeNotifier {
 
   Future<bool> verifyMfaCode(String code) =>
       _attempt(() => _repository.verifyMfaCode(code));
+
+  /// Kode pemulihan (HP hilang). Berhasil = 2FA dimatikan dan sesi disegarkan.
+  Future<bool> useRecoveryCode(String code) =>
+      _attempt(() => _repository.useRecoveryCode(code));
 
   // ------------------------------------------------------------- hapus akun
   /// true = akun & semua datanya terhapus; sesi dibersihkan sehingga root

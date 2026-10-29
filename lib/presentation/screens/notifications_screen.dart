@@ -6,6 +6,7 @@ import '../../core/utils/time_ago.dart';
 import '../../domain/entities/notification_entity.dart';
 import '../view_models/community_view_model.dart';
 import '../view_models/notifications_view_model.dart';
+import '../widgets/load_more_footer.dart';
 import 'discussion_detail_screen.dart';
 import 'discussion_thread_screen.dart';
 
@@ -84,6 +85,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Widget build(BuildContext context) {
     final viewModel = context.watch<NotificationsViewModel>();
     final notifications = viewModel.notifications;
+    final showFooter = viewModel.hasMore || viewModel.loadMoreError != null;
 
     return Scaffold(
       appBar: AppBar(
@@ -141,8 +143,21 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   : ListView.builder(
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.all(16),
-                      itemCount: notifications.length,
+                      itemCount: notifications.length + (showFooter ? 1 : 0),
                       itemBuilder: (context, index) {
+                        if (index >= notifications.length) {
+                          return LoadMoreFooter(
+                            error: viewModel.loadMoreError,
+                            onRetry: viewModel.loadMore,
+                          );
+                        }
+                        // dekat ujung daftar: muat halaman berikutnya
+                        if (index >= notifications.length - 3 &&
+                            viewModel.hasMore &&
+                            viewModel.loadMoreError == null) {
+                          WidgetsBinding.instance
+                              .addPostFrameCallback((_) => viewModel.loadMore());
+                        }
                         final notification = notifications[index];
                         return NotificationTile(
                           notification: notification,

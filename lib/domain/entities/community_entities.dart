@@ -42,6 +42,7 @@ class CommunityDiscussion {
   final String? groupName;
   final String userId;
   final String? username;
+  final String? avatarUrl;
   final String content;
   final DateTime createdAt;
   final int replyCount;
@@ -54,6 +55,7 @@ class CommunityDiscussion {
     this.groupName,
     required this.userId,
     this.username,
+    this.avatarUrl,
     required this.content,
     required this.createdAt,
     required this.replyCount,
@@ -72,6 +74,7 @@ class CommunityDiscussion {
       groupName: groupName,
       userId: userId,
       username: username,
+      avatarUrl: avatarUrl,
       content: content,
       createdAt: createdAt,
       replyCount: replyCount ?? this.replyCount,
@@ -86,6 +89,7 @@ class CommunityComment {
   final String discussionId;
   final String userId;
   final String? username;
+  final String? avatarUrl;
   final String content;
   final DateTime createdAt;
   final String? parentCommentId;
@@ -95,6 +99,7 @@ class CommunityComment {
     required this.discussionId,
     required this.userId,
     this.username,
+    this.avatarUrl,
     required this.content,
     required this.createdAt,
     this.parentCommentId,

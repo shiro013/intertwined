@@ -42,7 +42,7 @@ class DiscussionCard extends StatelessWidget {
                 children: [
                   GestureDetector(
                     onTap: () => openUserProfile(context, discussion.userId),
-                    child: UserAvatar(username: discussion.username, radius: 16),
+                    child: UserAvatar(username: discussion.username, avatarUrl: discussion.avatarUrl, radius: 16),
                   ),
                   const SizedBox(width: 10),
                   Expanded(

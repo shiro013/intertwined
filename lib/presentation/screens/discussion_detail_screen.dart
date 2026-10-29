@@ -191,7 +191,7 @@ class _DiscussionDetailScreenState extends State<DiscussionDetailScreen> {
             children: [
               GestureDetector(
                     onTap: () => openUserProfile(context, discussion.userId),
-                    child: UserAvatar(username: discussion.username, radius: 18),
+                    child: UserAvatar(username: discussion.username, avatarUrl: discussion.avatarUrl, radius: 18),
                   ),
               const SizedBox(width: 12),
               Expanded(
@@ -378,7 +378,7 @@ class CommentTile extends StatelessWidget {
           children: [
             GestureDetector(
                   onTap: () => openUserProfile(context, comment.userId),
-                  child: UserAvatar(username: comment.username, radius: 14),
+                  child: UserAvatar(username: comment.username, avatarUrl: comment.avatarUrl, radius: 14),
                 ),
             const SizedBox(width: 10),
             Expanded(

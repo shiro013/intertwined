@@ -12,8 +12,8 @@ class CommunityViewModel extends ChangeNotifier {
 
   CommunityViewModel(
     this._repository, {
-    this._onMembershipChanged,
-  });
+    VoidCallback? onMembershipChanged,
+  }) : _onMembershipChanged = onMembershipChanged;
 
   String? get _userId => Supabase.instance.client.auth.currentUser?.id;
 
@@ -244,7 +244,7 @@ class CommunityViewModel extends ChangeNotifier {
     String description = '',
   }) async {
     if (_userId == null) {
-      _createClubError = 'Kamu harus login dulu';
+      _createClubError = 'You need to sign in first';
       notifyListeners();
       return null;
     }
@@ -277,7 +277,7 @@ class CommunityViewModel extends ChangeNotifier {
   Future<void> toggleMembership(String groupId) async {
     final uid = _userId;
     if (uid == null) {
-      _errorMessage = 'Kamu harus login dulu';
+      _errorMessage = 'You need to sign in first';
       notifyListeners();
       return;
     }
@@ -327,7 +327,7 @@ class CommunityViewModel extends ChangeNotifier {
   Future<bool> createDiscussion(String groupId, String content) async {
     final uid = _userId;
     if (uid == null) {
-      _errorMessage = 'Kamu harus login dulu';
+      _errorMessage = 'You need to sign in first';
       notifyListeners();
       return false;
     }
@@ -389,7 +389,7 @@ class CommunityViewModel extends ChangeNotifier {
   Future<void> toggleDiscussionLike(String discussionId) async {
     final uid = _userId;
     if (uid == null) {
-      _errorMessage = 'Kamu harus login dulu';
+      _errorMessage = 'You need to sign in first';
       notifyListeners();
       return;
     }
@@ -414,7 +414,7 @@ class CommunityViewModel extends ChangeNotifier {
         discussionId,
         (d) => d.copyWith(likedByMe: before.likedByMe, likeCount: before.likeCount),
       );
-      _errorMessage = 'Gagal menyimpan like';
+      _errorMessage = 'Could not save your like. Please try again.';
       notifyListeners();
     }
   }
@@ -449,7 +449,7 @@ class CommunityViewModel extends ChangeNotifier {
   }) async {
     final uid = _userId;
     if (uid == null) {
-      _errorMessage = 'Kamu harus login dulu';
+      _errorMessage = 'You need to sign in first';
       notifyListeners();
       return false;
     }

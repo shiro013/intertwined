@@ -50,3 +50,7 @@ env.json
 
 # Local-only files (never commit)
 .claude/settings.local.json
+
+# Intertwined API server
+server/.env
+server/node_modules/

@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-
 import '../../core/network/api_client.dart';
 import '../../core/network/auth_session.dart';
 import '../../domain/entities/user_entity.dart';
@@ -13,7 +12,9 @@ class ProfileRepositoryImpl implements ProfileRepository {
   Future<UserEntity?> getUserProfile(String userId) async {
     try {
       final mine = userId == _session.userId;
-      final data = await _api.get(mine ? '/api/profiles/me' : '/api/profiles/$userId');
+      final data = await _api.get(
+        mine ? '/api/profiles/me' : '/api/profiles/$userId',
+      );
       if (data is! Map<String, dynamic>) return null;
 
       return UserEntity(
@@ -68,9 +69,13 @@ class ProfileRepositoryImpl implements ProfileRepository {
     String contentType,
   ) async {
     // Server menerima image/jpeg, image/png, image/webp (5 MB). "image/jpg" dianggap jpeg.
-    final type = contentType.toLowerCase() == 'image/jpg' ? 'image/jpeg' : contentType.toLowerCase();
+    final type = contentType.toLowerCase() == 'image/jpg'
+        ? 'image/jpeg'
+        : contentType.toLowerCase();
     final result = await _api.postBytes('/api/profiles/me/avatar', bytes, type);
-    final url = result is Map<String, dynamic> ? result['avatar_url']?.toString() : null;
+    final url = result is Map<String, dynamic>
+        ? result['avatar_url']?.toString()
+        : null;
     if (url == null) {
       throw StateError('The server did not return a photo address.');
     }

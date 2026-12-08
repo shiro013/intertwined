@@ -109,7 +109,7 @@ class PasswordStrengthMeter extends StatelessWidget {
 }
 
 /// Kolom kode OTP dari email. Panjang kode dibuat fleksibel (6-10 digit) karena
-/// "Email OTP Length" bisa diubah di Supabase Dashboard.
+/// panjang kode di server bisa diubah.
 class OtpCodeField extends StatelessWidget {
   final TextEditingController controller;
   final ValueChanged<String>? onSubmitted;

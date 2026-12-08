@@ -1,7 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/network/api_client.dart';
+import '../../core/network/auth_session.dart';
 
 import '../../domain/entities/user_entity.dart';
 import '../../domain/repositories/profile_repository.dart';
@@ -39,7 +40,7 @@ class ProfileViewModel extends ChangeNotifier {
 
   void clearError() => _errorMessage = null;
 
-  String? get _userId => Supabase.instance.client.auth.currentUser?.id;
+  String? get _userId => AuthSession.instance.userId;
 
   Future<void> loadUserProfile({bool silent = false}) async {
     final id = _userId;
@@ -93,8 +94,9 @@ class ProfileViewModel extends ChangeNotifier {
       ok = true;
     } catch (e) {
       debugPrint('Profile save error: $e');
-      _errorMessage = e.toString().contains('Bucket not found')
-          ? 'Photo storage is not set up yet. Run sql/05_profile_module.sql in Supabase.'
+      // The server explains photo problems itself (wrong file type, too large ...).
+      _errorMessage = e is ApiException && (e.status == 400 || e.status == 413 || e.status == 415)
+          ? e.message
           : failure;
     }
 

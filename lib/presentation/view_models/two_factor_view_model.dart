@@ -54,8 +54,8 @@ class TwoFactorViewModel extends ChangeNotifier {
     _errorMessage = null;
     notifyListeners();
     try {
-      final factor = await _repository.fetchVerifiedTotpFactor();
-      _status = factor == null ? TwoFactorStatus.disabled : TwoFactorStatus.enabled;
+      final enabled = await _repository.isMfaEnabled();
+      _status = enabled ? TwoFactorStatus.enabled : TwoFactorStatus.disabled;
     } catch (e) {
       _status = TwoFactorStatus.error;
       _errorMessage = AuthFlowException.from(e).message;

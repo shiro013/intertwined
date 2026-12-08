@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/network/api_client.dart';
+import '../../core/network/auth_session.dart';
 
 import '../../domain/entities/book_entity.dart';
 import '../../domain/entities/library_item_entity.dart';
@@ -8,7 +9,6 @@ import '../../domain/repositories/book_repository.dart';
 
 class LibraryViewModel extends ChangeNotifier {
   final BookRepository _repository;
-  final SupabaseClient _supabase = Supabase.instance.client;
 
   List<LibraryItemEntity> _items = [];
   bool _isLoading = false;
@@ -57,8 +57,8 @@ class LibraryViewModel extends ChangeNotifier {
     }
 
     try {
-      final user = _supabase.auth.currentUser;
-      if (user == null) {
+      final userId = AuthSession.instance.userId;
+      if (userId == null) {
         _items = [];
         _totalBooksRated = 0;
         _totalBooksRead = 0;
@@ -67,23 +67,19 @@ class LibraryViewModel extends ChangeNotifier {
         return;
       }
 
-      final results = await Future.wait<Object>([
+      final results = await Future.wait<Object?>([
         _repository.getLibrary(),
-        _supabase.from('quotes').select('id').eq('user_id', user.id),
-        _supabase.from('group_members').select('group_id').eq('user_id', user.id),
-        _supabase.from('reviews').select('book_id').eq('user_id', user.id),
+        ApiClient.instance.get('/api/users/$userId/stats'),
       ]);
 
       _items = results[0] as List<LibraryItemEntity>;
+      final stats = results[1] is Map ? results[1] as Map : const {};
+      int count(String key) => (stats[key] as num?)?.toInt() ?? 0;
       _totalBooksRead =
           _items.where((i) => i.status == BookReadingStatus.finished).length;
-      _totalQuotesSaved = (results[1] as List).length;
-      _totalGroupsJoined = (results[2] as List).length;
-      // satu buku dihitung sekali walau (karena data lama) ada baris review ganda
-      _totalBooksRated = (results[3] as List)
-          .map((r) => (r as Map)['book_id'].toString())
-          .toSet()
-          .length;
+      _totalQuotesSaved = count('quotes_saved');
+      _totalGroupsJoined = count('clubs_joined');
+      _totalBooksRated = count('books_rated');
       _errorMessage = null;
     } catch (e) {
       _errorMessage = 'Failed to load library: $e';

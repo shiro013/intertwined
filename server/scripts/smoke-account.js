@@ -198,13 +198,16 @@ try {
   const resetCode = r.json?.dev_code;
   r = await call('POST', '/api/auth/verify-reset-code', { email: U.email, code: resetCode });
   const resetToken = r.json?.reset_token;
-  check('the e-mail code gives a reset ticket', r.status === 200 && !!resetToken, show(r));
+  check('the e-mail code gives a reset ticket and says the authenticator code is still needed', r.status === 200 && !!resetToken && r.json?.mfa_required === true, show(r));
   r = await call('POST', '/api/auth/reset-password', { reset_token: resetToken, new_password: NEW_PASSWORD });
-  check('a reset without the authenticator code is refused (403)', r.status === 403 && r.json?.error === 'mfa_required', show(r));
-  r = await call('POST', '/api/auth/reset-password', { reset_token: resetToken, new_password: NEW_PASSWORD, mfa_code: '000000' });
-  check('a reset with a wrong code is refused', r.status === 400 && r.json?.error === 'invalid_mfa_code', show(r));
-  r = await call('POST', '/api/auth/reset-password', { reset_token: resetToken, new_password: NEW_PASSWORD, mfa_code: await freshCode(U.id, secret) });
-  check('a reset with the right code works', r.status === 200, show(r));
+  check('a reset without the authenticator step is refused (403)', r.status === 403 && r.json?.error === 'mfa_required', show(r));
+  r = await call('POST', '/api/auth/reset-password/mfa', { reset_token: resetToken, code: '000000' });
+  check('a wrong authenticator code is refused', r.status === 400 && r.json?.error === 'invalid_mfa_code', show(r));
+  r = await call('POST', '/api/auth/reset-password/mfa', { reset_token: resetToken, code: await freshCode(U.id, secret) });
+  const resetTicket = r.json?.reset_token;
+  check('the right code gives a ticket that may change the password', r.status === 200 && !!resetTicket && resetTicket !== resetToken, show(r));
+  r = await call('POST', '/api/auth/reset-password', { reset_token: resetTicket, new_password: NEW_PASSWORD });
+  check('the reset with that ticket works', r.status === 200, show(r));
   r = await call('POST', '/api/auth/login', { identifier: U.username, password: PASSWORD });
   check('the old password no longer works', r.status === 401, show(r));
   r = await call('POST', '/api/auth/login', { identifier: U.username, password: NEW_PASSWORD });
@@ -227,20 +230,44 @@ try {
   r = await call('POST', '/api/auth/login', { identifier: U.username, password: NEW_PASSWORD });
   check('signing in is normal again', r.status === 200 && !r.json?.mfa_required, show(r));
 
-  // ------------------------------------------------------------------ turning it off (second account)
-  console.log('\nTwo-factor authentication: turning it off');
+  // ------------------------------------------------------------------ second account
   const V = await signUp('b');
+  let vPassword = PASSWORD;
+
+  console.log('\nChanging the password while signed in (the app\'s steps)');
+  r = await call('POST', '/api/auth/verify-password', { password: 'wrong-password-1' }, V.token);
+  check('step 1: a wrong current password is refused', r.status === 401, show(r));
+  r = await call('POST', '/api/auth/verify-password', { password: vPassword }, V.token);
+  check('step 1: the right current password is accepted', r.status === 200, show(r));
+  r = await call('POST', '/api/auth/change-password/start', { current_password: vPassword }, V.token);
+  const changeCode = r.json?.dev_code;
+  check('step 2: a code is e-mailed', r.status === 200 && !!changeCode, show(r));
+  r = await call('POST', '/api/auth/change-password/verify', { code: '000000' }, V.token);
+  check('step 3: a wrong code is refused before the new password is asked', r.status === 400, show(r));
+  r = await call('POST', '/api/auth/change-password/verify', { code: changeCode }, V.token);
+  const changeToken = r.json?.change_token;
+  check('step 3: the right code gives a ticket', r.status === 200 && !!changeToken, show(r));
+  r = await call('POST', '/api/auth/change-password/finish', { change_token: 'garbage', new_password: NEW_PASSWORD }, V.token);
+  check('step 4: a made-up ticket is refused', r.status === 400, show(r));
+  r = await call('POST', '/api/auth/change-password/finish', { change_token: changeToken, new_password: NEW_PASSWORD }, V.token);
+  check('step 4: the new password is saved and this device stays signed in', r.status === 200 && !!r.json?.access_token, show(r));
+  V.token = r.json?.access_token;
+  r = await call('POST', '/api/auth/login', { identifier: V.username, password: vPassword });
+  check('the old password no longer works', r.status === 401, show(r));
+  vPassword = NEW_PASSWORD;
+
+  console.log('\nTwo-factor authentication: turning it off');
   r = await call('POST', '/api/auth/mfa/enroll/start', undefined, V.token);
   const vSecret = r.json?.secret;
   r = await call('POST', '/api/auth/mfa/enroll/confirm', { code: await freshCode(V.id, vSecret) }, V.token);
   const vFull = r.json?.access_token;
   check('second account: 2FA is on', r.status === 200 && !!vFull, show(r));
-  r = await call('POST', '/api/auth/login', { identifier: V.username, password: PASSWORD });
+  r = await call('POST', '/api/auth/login', { identifier: V.username, password: vPassword });
   r = await call('DELETE', '/api/auth/mfa', undefined, r.json?.access_token);
   check('a limited session cannot turn 2FA off', r.status === 401, show(r));
   r = await call('DELETE', '/api/auth/mfa', undefined, vFull);
   check('a verified session can turn 2FA off', r.status === 200 && r.json?.user?.two_factor_enabled === false, show(r));
-  r = await call('POST', '/api/auth/login', { identifier: V.username, password: PASSWORD });
+  r = await call('POST', '/api/auth/login', { identifier: V.username, password: vPassword });
   check('and signing in no longer asks for a code', r.status === 200 && !r.json?.mfa_required, show(r));
   const vToken = r.json?.access_token;
 
@@ -252,9 +279,9 @@ try {
   check('no password is refused', r.status === 401, show(r));
   r = await send('POST', '/api/profiles/me/avatar', { raw: PNG, contentType: 'image/png', token: vToken });
   const vAvatar = r.json?.avatar_url;
-  r = await call('POST', '/api/account/delete', { password: PASSWORD }, vToken);
+  r = await call('POST', '/api/account/delete', { password: vPassword }, vToken);
   check('the right password deletes the account', r.status === 200 && r.json?.ok === true, show(r));
-  r = await call('POST', '/api/auth/login', { identifier: V.username, password: PASSWORD });
+  r = await call('POST', '/api/auth/login', { identifier: V.username, password: vPassword });
   check('that account can no longer sign in', r.status === 401, show(r));
   r = await call('GET', '/api/auth/me', undefined, vToken);
   check('its old token stopped working', r.status === 401, show(r));

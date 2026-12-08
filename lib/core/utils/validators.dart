@@ -1,6 +1,5 @@
 /// Validasi input untuk form auth. Ini hanya lapisan UX di sisi aplikasi;
-/// aturan yang BENAR-BENAR mengikat harus diset juga di server
-/// (Supabase Dashboard -> Authentication -> Providers -> Email).
+/// aturan yang BENAR-BENAR mengikat ada di server (server/src/validate.js).
 class Validators {
   Validators._();
 

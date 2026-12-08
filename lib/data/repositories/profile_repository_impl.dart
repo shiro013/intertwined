@@ -1,31 +1,26 @@
 import 'package:flutter/foundation.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/network/api_client.dart';
+import '../../core/network/auth_session.dart';
 import '../../domain/entities/user_entity.dart';
 import '../../domain/repositories/profile_repository.dart';
 
 class ProfileRepositoryImpl implements ProfileRepository {
-  final SupabaseClient _client = Supabase.instance.client;
-
-  static const String _avatarBucket = 'avatars';
-
-  String _avatarPath(String userId) => '$userId/avatar';
+  final ApiClient _api = ApiClient.instance;
+  final AuthSession _session = AuthSession.instance;
 
   @override
   Future<UserEntity?> getUserProfile(String userId) async {
     try {
-      final data = await _client
-          .from('profiles')
-          .select()
-          .eq('id', userId)
-          .maybeSingle();
-
-      if (data == null) return null;
+      final mine = userId == _session.userId;
+      final data = await _api.get(mine ? '/api/profiles/me' : '/api/profiles/$userId');
+      if (data is! Map<String, dynamic>) return null;
 
       return UserEntity(
         id: data['id'] as String,
         username: data['username'] as String,
-        email: data['email'] as String? ?? '',
+        // e-mail hanya dikenal untuk akun sendiri
+        email: mine ? (_session.email ?? '') : '',
         fullName: data['full_name'] as String?,
         avatarUrl: data['avatar_url'] as String?,
         bio: data['bio'] as String?,
@@ -38,7 +33,6 @@ class ProfileRepositoryImpl implements ProfileRepository {
         favoriteAuthors: (data['favorite_authors'] as List? ?? [])
             .map((e) => e.toString())
             .toList(),
-        // kolom baru; jika SQL 05 belum dijalankan dianggap sudah selesai (tidak mengganggu)
         onboardingCompleted: data['onboarding_completed'] as bool? ?? true,
       );
     } catch (e) {
@@ -56,16 +50,15 @@ class ProfileRepositoryImpl implements ProfileRepository {
     List<String>? favoriteAuthors,
     bool? onboardingCompleted,
   }) async {
-    await _client
-        .from('profiles')
-        .update({
-          'full_name': ?fullName,
-          'bio': ?bio,
-          'favorite_genres': ?favoriteGenres,
-          'favorite_authors': ?favoriteAuthors,
-          'onboarding_completed': ?onboardingCompleted,
-        })
-        .eq('id', userId);
+    final body = <String, dynamic>{
+      'full_name': ?fullName,
+      'bio': ?bio,
+      'favorite_genres': ?favoriteGenres,
+      'favorite_authors': ?favoriteAuthors,
+      'onboarding_completed': ?onboardingCompleted,
+    };
+    if (body.isEmpty) return;
+    await _api.patch('/api/profiles/me', body: body);
   }
 
   @override
@@ -74,34 +67,18 @@ class ProfileRepositoryImpl implements ProfileRepository {
     Uint8List bytes,
     String contentType,
   ) async {
-    final path = _avatarPath(userId);
-    final storage = _client.storage.from(_avatarBucket);
-
-    await storage.uploadBinary(
-      path,
-      bytes,
-      fileOptions: FileOptions(contentType: contentType, upsert: true),
-    );
-
-    // Path sama dipakai terus, jadi tambahkan penanda versi agar gambar lama
-    // tidak tertahan di cache browser/CDN.
-    final url =
-        '${storage.getPublicUrl(path)}?v=${DateTime.now().millisecondsSinceEpoch}';
-    await _client.from('profiles').update({'avatar_url': url}).eq('id', userId);
+    // Server menerima image/jpeg, image/png, image/webp (5 MB). "image/jpg" dianggap jpeg.
+    final type = contentType.toLowerCase() == 'image/jpg' ? 'image/jpeg' : contentType.toLowerCase();
+    final result = await _api.postBytes('/api/profiles/me/avatar', bytes, type);
+    final url = result is Map<String, dynamic> ? result['avatar_url']?.toString() : null;
+    if (url == null) {
+      throw StateError('The server did not return a photo address.');
+    }
     return url;
   }
 
   @override
   Future<void> removeAvatar(String userId) async {
-    try {
-      await _client.storage.from(_avatarBucket).remove([_avatarPath(userId)]);
-    } catch (e) {
-      // file mungkin sudah tidak ada; yang penting URL di profil dibersihkan
-      debugPrint('Remove avatar file failed: $e');
-    }
-    await _client
-        .from('profiles')
-        .update({'avatar_url': null})
-        .eq('id', userId);
+    await _api.delete('/api/profiles/me/avatar');
   }
 }

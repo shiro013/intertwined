@@ -276,7 +276,24 @@ router.post('/verify-reset-code', asyncHandler(async (req, res) => {
     config.jwtSecret,
     10 * 60,
   );
-  res.json({ reset_token: resetToken });
+  res.json({ reset_token: resetToken, mfa_required: user.totp_enabled_at != null });
+}));
+
+// Accounts with 2FA: trade the reset ticket plus a valid authenticator code for a ticket that may change the password.
+router.post('/reset-password/mfa', asyncHandler(async (req, res) => {
+  const payload = verifyJwt(req.body?.reset_token, config.jwtSecret);
+  const expired = httpError(400, 'invalid_token', 'This reset has expired. Please start again.');
+  if (!payload || payload.typ !== 'reset') throw expired;
+  const user = (await query('select id, password_hash from users where id = $1', [payload.sub])).rows[0];
+  if (!user || resetFingerprint(user.password_hash) !== payload.pwv) throw expired;
+
+  const result = await checkUserTotp(user.id, req.body?.code);
+  if (result === 'locked') throw httpError(429, 'too_many_attempts', 'Too many wrong codes. Try again in 15 minutes.');
+  if (result === 'unavailable') throw httpError(400, 'mfa_not_enabled', 'Two-factor authentication is not turned on.');
+  if (result !== 'ok') throw httpError(400, 'invalid_mfa_code', 'That code is not correct. Check the app and try again.');
+
+  const ticket = signJwt({ sub: user.id, typ: 'reset', pwv: payload.pwv, mfa: true }, config.jwtSecret, 10 * 60);
+  res.json({ reset_token: ticket });
 }));
 
 router.post('/reset-password', asyncHandler(async (req, res) => {
@@ -290,12 +307,9 @@ router.post('/reset-password', asyncHandler(async (req, res) => {
   const problem = validatePassword(req.body?.new_password, { username: await usernameOf(user.id) });
   if (problem) throw httpError(400, 'weak_password', problem);
 
-  // With 2FA on, a reset also needs the current authenticator code (so e-mail access alone is not enough).
-  if (user.totp_enabled_at) {
-    if (!req.body?.mfa_code) throw httpError(403, 'mfa_required', 'Enter the code from your authenticator app to continue.');
-    const mfa = await checkUserTotp(user.id, req.body.mfa_code);
-    if (mfa === 'locked') throw httpError(429, 'too_many_attempts', 'Too many wrong codes. Try again in 15 minutes.');
-    if (mfa !== 'ok') throw httpError(400, 'invalid_mfa_code', 'That code is not correct.');
+  // With 2FA on, the ticket must have passed the authenticator step (POST /reset-password/mfa).
+  if (user.totp_enabled_at && payload.mfa !== true) {
+    throw httpError(403, 'mfa_required', 'Enter the code from your authenticator app to continue.');
   }
 
   await query('update users set password_hash = $2 where id = $1', [user.id, await hashPassword(req.body.new_password)]);
@@ -305,29 +319,64 @@ router.post('/reset-password', asyncHandler(async (req, res) => {
 
 // ---------------------------------------------------------------- change password while signed in
 
-router.post('/change-password/start', requireAuth, sendLimiterSignedIn, asyncHandler(async (req, res) => {
-  const user = (await query('select id, email, password_hash from users where id = $1', [req.user.id])).rows[0];
-  if (!user) throw httpError(401, 'unauthorized', 'Please sign in again.');
-
-  const key = `${req.ip}|change|${user.id}`;
+/** Checks the signed-in person's current password (5 wrong tries lock it for 15 minutes). */
+async function requireCurrentPassword(req, passwordHash) {
+  const key = `${req.ip}|change|${req.user.id}`;
   const lockedMs = loginFailures.lockedFor(key);
   if (lockedMs > 0) {
     throw httpError(429, 'too_many_attempts', 'Too many wrong passwords. Try again later.', {
       retry_after_seconds: Math.ceil(lockedMs / 1000),
     });
   }
-  if (!(await verifyPassword(String(req.body?.current_password ?? ''), user.password_hash))) {
+  const given = String(req.body?.current_password ?? req.body?.password ?? '');
+  if (!(await verifyPassword(given, passwordHash))) {
     loginFailures.recordFailure(key);
     throw httpError(401, 'invalid_credentials', 'Incorrect password.');
   }
   loginFailures.reset(key);
+}
+
+// Is this my password? (the app asks before it sends the change-password code)   body: { password }
+router.post('/verify-password', requireAuth, asyncHandler(async (req, res) => {
+  const user = (await query('select password_hash from users where id = $1', [req.user.id])).rows[0];
+  if (!user) throw httpError(401, 'unauthorized', 'Please sign in again.');
+  await requireCurrentPassword(req, user.password_hash);
+  res.json({ ok: true });
+}));
+
+router.post('/change-password/start', requireAuth, sendLimiterSignedIn, asyncHandler(async (req, res) => {
+  const user = (await query('select id, email, password_hash from users where id = $1', [req.user.id])).rows[0];
+  if (!user) throw httpError(401, 'unauthorized', 'Please sign in again.');
+  await requireCurrentPassword(req, user.password_hash);
 
   const extra = await sendCode(user.id, user.email, 'reset_password');
   res.json({ ok: true, ...extra });
 }));
 
-router.post('/change-password/finish', requireAuth, asyncHandler(async (req, res) => {
+// Check the e-mailed code BEFORE asking for the new password.   body: { code }  ->  { change_token }
+router.post('/change-password/verify', requireAuth, asyncHandler(async (req, res) => {
+  const user = (await query('select password_hash from users where id = $1', [req.user.id])).rows[0];
+  if (!user) throw httpError(401, 'unauthorized', 'Please sign in again.');
   throwForCode(await checkCode(req.user.id, 'reset_password', req.body?.code));
+  const changeToken = signJwt(
+    { sub: req.user.id, typ: 'change', pwv: resetFingerprint(user.password_hash) },
+    config.jwtSecret,
+    10 * 60,
+  );
+  res.json({ change_token: changeToken });
+}));
+
+// body: { change_token, new_password }   (or the older form { code, new_password })
+router.post('/change-password/finish', requireAuth, asyncHandler(async (req, res) => {
+  if (req.body?.change_token) {
+    const payload = verifyJwt(req.body.change_token, config.jwtSecret);
+    const expired = httpError(400, 'invalid_token', 'This step has expired. Please start again.');
+    if (!payload || payload.typ !== 'change' || payload.sub !== req.user.id) throw expired;
+    const current = (await query('select password_hash from users where id = $1', [req.user.id])).rows[0];
+    if (!current || resetFingerprint(current.password_hash) !== payload.pwv) throw expired;
+  } else {
+    throwForCode(await checkCode(req.user.id, 'reset_password', req.body?.code));
+  }
 
   const problem = validatePassword(req.body?.new_password, { username: await usernameOf(req.user.id) });
   if (problem) throw httpError(400, 'weak_password', problem);

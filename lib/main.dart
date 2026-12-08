@@ -4,10 +4,9 @@ import 'package:device_preview/device_preview.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'core/theme/app_theme.dart';
-import 'core/constants/supabase_config.dart';
+import 'core/network/auth_session.dart';
 import 'presentation/view_models/auth_view_model.dart';
 import 'presentation/view_models/feed_view_model.dart';
 import 'presentation/view_models/home_view_model.dart';
@@ -35,10 +34,8 @@ const bool _devicePreviewEnabled =
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  await Supabase.initialize(
-    url: SupabaseConfig.supabaseUrl,
-    publishableKey: SupabaseConfig.supabaseKey,
-  );
+  // Brings back the saved login (if any) before the first screen is decided.
+  await AuthSession.instance.restore();
 
   runApp(
     DevicePreview(
@@ -74,13 +71,13 @@ class _IntertwinedRootState extends State<IntertwinedRoot> {
 
   late LibraryViewModel _libraryViewModel = LibraryViewModel(_bookRepository);
   int _generation = 0;
-  StreamSubscription<AuthState>? _authSubscription;
+  StreamSubscription<AuthEvent>? _authSubscription;
 
   @override
   void initState() {
     super.initState();
-    _authSubscription = Supabase.instance.client.auth.onAuthStateChange.listen((state) {
-      if (state.event == AuthChangeEvent.signedOut) _resetSession();
+    _authSubscription = AuthSession.instance.changes.listen((event) {
+      if (event == AuthEvent.signedOut) _resetSession();
     });
   }
 

@@ -1,58 +1,48 @@
-import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/network/api_client.dart';
 import '../../domain/entities/notification_entity.dart';
 import '../../domain/repositories/notification_repository.dart';
+import 'api_helpers.dart';
 
 class NotificationRepositoryImpl implements NotificationRepository {
-  final SupabaseClient _supabase = Supabase.instance.client;
+  final ApiClient _api = ApiClient.instance;
 
   @override
   Future<List<NotificationEntity>> getNotifications(
     String userId, {
     int limit = 20,
     DateTime? before,
-  }) async {
-    try {
-      var query = _supabase.from('notifications').select().eq('user_id', userId);
-      if (before != null) {
-        query = query.lt('created_at', before.toUtc().toIso8601String());
-      }
-      final response = await query.order('created_at', ascending: false).limit(limit);
-
-      final data = response as List;
-      return data.map((item) {
-        return NotificationEntity(
-          id: item['id'],
-          userId: item['user_id'],
-          type: parseNotificationType(item['type']),
-          content: (item['content'] ?? '').toString(),
-          targetId: item['reference_id']?.toString(),
-          createdAt: DateTime.parse(item['created_at']),
-          isRead: item['is_read'] ?? false,
+  }) =>
+      callApi(() async {
+        final data = await _api.get(
+          '/api/notifications',
+          query: {'limit': limit, if (before != null) 'before': timeForServer(before)},
         );
-      }).toList();
-    } catch (e) {
-      rethrow;
-    }
-  }
+        return mapList(data)
+            .map(
+              (n) => NotificationEntity(
+                id: n['id'].toString(),
+                userId: n['user_id'].toString(),
+                type: parseNotificationType(n['type']),
+                content: n['content']?.toString() ?? '',
+                targetId: n['target_id']?.toString(),
+                createdAt: parseTime(n['created_at']),
+                isRead: n['is_read'] == true,
+              ),
+            )
+            .toList();
+      });
 
   @override
-  Future<int> getUnreadCount(String userId) async {
-    final rows = await _supabase
-        .from('notifications')
-        .select('id')
-        .eq('user_id', userId)
-        .eq('is_read', false)
-        .limit(100);
-    return (rows as List).length;
-  }
+  Future<int> getUnreadCount(String userId) => callApi(() async {
+        final data = asMap(await _api.get('/api/notifications/unread-count'));
+        return (data['count'] as num?)?.toInt() ?? 0;
+      });
 
   @override
-  Future<void> markAsRead(String notificationId) async {
-    await _supabase.from('notifications').update({'is_read': true}).eq('id', notificationId);
-  }
+  Future<void> markAsRead(String notificationId) =>
+      callApi(() => _api.post('/api/notifications/$notificationId/read'));
 
   @override
-  Future<void> markAllAsRead(String userId) async {
-    await _supabase.from('notifications').update({'is_read': true}).eq('user_id', userId);
-  }
+  Future<void> markAllAsRead(String userId) =>
+      callApi(() => _api.post('/api/notifications/read-all'));
 }

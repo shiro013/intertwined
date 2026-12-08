@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/network/auth_session.dart';
 
 import '../../domain/entities/quote_entity.dart';
 import '../../domain/repositories/quote_repository.dart';
@@ -37,7 +37,7 @@ class QuoteViewModel extends ChangeNotifier {
     if (!_disposed) super.notifyListeners();
   }
 
-  String? get currentUserId => Supabase.instance.client.auth.currentUser?.id;
+  String? get currentUserId => AuthSession.instance.userId;
 
   List<QuoteEntity> get userQuotes => _userQuotes;
   bool get isLoading => _isLoading;

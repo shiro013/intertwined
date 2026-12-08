@@ -1,10 +1,14 @@
-// Where uploaded files live: server/uploads/ (never committed to git).
+// Where uploaded files live: server/uploads/ (never committed to git), or UPLOAD_DIR when set.
+// On a hosting platform, point UPLOAD_DIR at the persistent disk (volume) so photos survive redeploys.
+import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isOwnAvatarPath } from './auth/avatar.js';
 
-export const UPLOAD_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'uploads');
+export const UPLOAD_ROOT = process.env.UPLOAD_DIR
+  ? path.resolve(process.env.UPLOAD_DIR)
+  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'uploads');
 export const AVATAR_DIR = path.join(UPLOAD_ROOT, 'avatars');
 
 export function ensureUploadDirs() {

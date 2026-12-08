@@ -1,7 +1,11 @@
 import pg from 'pg';
 import { config } from './config.js';
+import { pgOptions } from './dbOptions.js';
 
-export const pool = new pg.Pool({ connectionString: config.databaseUrl });
+export const pool = new pg.Pool({
+  ...pgOptions(config.databaseUrl, config.databaseSsl),
+  max: config.dbPoolMax,
+});
 
 // A broken idle connection must not crash the whole server.
 pool.on('error', (err) => console.error('[db] idle client error:', err.message));

@@ -1,0 +1,8 @@
+# Copy this file to "key.properties" (same folder) and fill it in. "key.properties" is ignored by git.
+# Create the keystore once, and back it up somewhere safe (losing it makes app updates painful):
+#   keytool -genkey -v -keystore upload-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+storePassword=YOUR_KEYSTORE_PASSWORD
+keyPassword=YOUR_KEY_PASSWORD
+keyAlias=upload
+# Path to the .jks file, relative to android/app (or absolute).
+storeFile=../upload-keystore.jks

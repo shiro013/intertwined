@@ -1,0 +1,43 @@
+# Runs on every push to main / server-switch and on every pull request into main.
+# Checks the server (unit tests) and the Flutter app (analyze + tests). Nothing is deployed here.
+name: CI
+
+on:
+  push:
+    branches: [main, server-switch]
+  pull_request:
+    branches: [main]
+
+jobs:
+  server:
+    name: Server tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm test
+        env:
+          # Dummy values: the unit tests never connect to a real database or send e-mail.
+          JWT_SECRET: ci-only-dummy-secret-0123456789abcdef0123456789abcdef
+          DATABASE_URL: postgres://ci:ci@127.0.0.1:1/ci
+
+  app:
+    name: Flutter analyze + tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test

@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/network/auth_session.dart';
 
 import '../../domain/entities/follow_entities.dart';
 import '../../domain/entities/quote_entity.dart';
@@ -64,7 +64,7 @@ class UserProfileViewModel extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   void clearError() => _errorMessage = null;
 
-  String? get _currentUserId => Supabase.instance.client.auth.currentUser?.id;
+  String? get _currentUserId => AuthSession.instance.userId;
   bool get isMe => _currentUserId == userId;
 
   Future<void> load({bool silent = false}) async {

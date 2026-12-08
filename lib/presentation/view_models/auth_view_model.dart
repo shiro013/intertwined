@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show SignOutScope;
 
 import '../../core/utils/auth_flash.dart';
 import '../../core/utils/validators.dart';
@@ -21,7 +20,7 @@ class AuthViewModel extends ChangeNotifier {
   String? _pendingEmail;
 
   // Penghambat brute-force di sisi aplikasi. Perlindungan sebenarnya ada di
-  // server (rate limit Supabase); ini hanya memperlambat tebakan dari app ini.
+  // server (rate limit di server); ini hanya memperlambat tebakan dari app ini.
   static const int _maxFailedAttempts = 5;
   static const Duration _lockDuration = Duration(seconds: 60);
   int _failedLogins = 0;
@@ -130,27 +129,12 @@ class AuthViewModel extends ChangeNotifier {
         return SignUpOutcome.failed;
       }
 
-      final response = await _repository.signUp(
+      // Server selalu meminta kode dari email dulu: tidak ada sesi sebelum diverifikasi.
+      await _repository.signUp(
         email: email,
         password: password,
         username: username,
       );
-
-      if (response.session != null) {
-        // Server TIDAK mewajibkan verifikasi email ("Confirm email" mati) sehingga
-        // Supabase langsung memberi sesi. Aplikasi menolak (fail closed): sesi
-        // dibuang dan user diberi tahu, bukan dibiarkan masuk tanpa kode.
-        const message = 'Sign-up is unavailable: email verification is not enabled '
-            'on the server. Ask the administrator to turn on "Confirm email" '
-            'in Supabase (Authentication > Providers > Email).';
-        debugPrint('SECURITY: sign up returned a session. Enable "Confirm email".');
-        AuthFlash.set(message); // sign out me-reset layar; pesan dititipkan di sini
-        _errorMessage = message;
-        try {
-          await _repository.signOut();
-        } catch (_) {}
-        return SignUpOutcome.failed;
-      }
       _pendingEmail = email;
       return SignUpOutcome.needsVerification;
     } catch (e) {

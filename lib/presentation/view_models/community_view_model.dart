@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/network/auth_session.dart';
 
 import '../../domain/entities/community_entities.dart';
 import '../../domain/repositories/community_repository.dart';
@@ -15,7 +15,7 @@ class CommunityViewModel extends ChangeNotifier {
     VoidCallback? onMembershipChanged,
   }) : _onMembershipChanged = onMembershipChanged;
 
-  String? get _userId => Supabase.instance.client.auth.currentUser?.id;
+  String? get _userId => AuthSession.instance.userId;
 
   // ---- Community hub
   bool _isLoading = false; // hanya untuk load awal hub (spinner layar penuh)

@@ -1,62 +1,44 @@
 # Intertwined
 
-Social reading app (Flutter, MVVM + Provider, Supabase, Google Books API).
+A social reading app. Flutter app (`lib/`) plus its own API server (`server/`, Node.js + PostgreSQL).
 
-## Requirements
+## Run it on your computer
 
-- Flutter stable with Dart >= 3.8 (the authors built with Flutter 3.47.5 / Dart 3.13.4;
-  `flutter upgrade` if `pub get` complains about the SDK version).
-- Android builds: JDK 17+, Android SDK (the Gradle files use AGP 9.1, Gradle 9.3, Kotlin 2.4).
-- A clean checkout: do NOT copy `.dart_tool/`, `build/`, `android/.gradle/` or
-  `android/local.properties` between machines (they contain paths of the original PC).
+1. **Server** (needs Node.js 18+ and PostgreSQL)
+   ```
+   cd server
+   powershell -ExecutionPolicy Bypass -File .\setup.ps1     # first time: .env, packages, database, tables
+   npm start                                                # every time
+   ```
+   Check it: http://localhost:3000/api/health should show `status: ok`.
+   Without a mail account configured, the e-mail codes are printed in the server terminal (lines starting with `[mail]`).
 
-If the app will not start after unzipping/cloning:
+2. **App**
+   ```
+   flutter pub get
+   flutter run -d web-server --web-port 8080
+   ```
+   Then open http://localhost:8080 in Chrome.
 
-```
-flutter clean
-flutter pub get
-flutter doctor -v
-flutter run --dart-define-from-file=env.json
-```
+3. **A real phone** on the same Wi-Fi: find the computer's IPv4 address with `ipconfig`, then put it in
+   `env.json` (this file is not committed to git):
+   ```
+   { "API_BASE_URL": "http://<that address>:3000" }
+   ```
+   and run `flutter run --dart-define-from-file=env.json`.
+   Also set `PUBLIC_URL=http://<that address>:3000` in `server\.env` so profile photos load.
 
-and send the first red error line together with `flutter --version`.
+## Tests
 
-## Run
+- Server: `cd server`, then `npm test` (unit tests), and with the server running `npm run smoke`,
+  `npm run smoke:books`, `npm run smoke:community`, `npm run smoke:account`.
+- App: `flutter analyze` and `flutter test`.
 
-1. `flutter pub get`
-2. Copy `env.json.example` to `env.json` and put your own Google Books key in it
-   (`env.json` is git-ignored, never commit it).
-3. `flutter run --dart-define-from-file=env.json`
-   - VS Code: use the launch configs in `.vscode/launch.json`.
-   - Phone frame (DevicePreview) is on by default on web only; force it with
-     `--dart-define=DEVICE_PREVIEW=true` or turn it off with `=false`.
-4. Checks: `flutter analyze` and `flutter test`.
+## Before real users
 
-Release build for Android: `flutter build apk --dart-define-from-file=env.json`.
-
-## Database (Supabase)
-
-Run in the Supabase SQL Editor, in this order. Earlier scripts (01-09) are kept by
-the team outside this repo; add them to `sql/` so the database can be rebuilt.
-
-| Script | Purpose |
-| --- | --- |
-| `sql/00_diagnostics.sql` | Read-only checks: triggers, RLS, indexes, functions, bucket |
-| `sql/10_integrity.sql` | Optional: guards that mostly exist already (skips what exists, never deletes) |
-| `sql/12_cleanup_unverified_signups.sql` | Deletes sign-ups never confirmed by email (24 h); preview first |
-| `sql/13_strict_username_on_signup.sql` | A taken username fails sign-up instead of being silently renamed |
-| `sql/14_top_rated_books.sql` | Optional: top-rated books computed in the database (app falls back if absent) |
-| `sql/15_mfa_recovery_codes.sql` | Two-factor recovery codes (new tables + 3 functions, additive) |
-
-Also required on the server: Auth "Confirm email" on, TOTP enabled, Storage bucket
-`avatars`, and the Edge Function `login-with-username` (Verify JWT off).
-
-## App tabs
-
-Home (search, categories, trending, books) | Activity (community feed, paginated) |
-Community (clubs) | Library | Profile (with the notification badge).
-
-## Structure
-
-`lib/presentation` (screens, view models, widgets) -> `lib/domain` (entities,
-repository interfaces) -> `lib/data` (Supabase / Google Books implementations).
+- Serve the API over HTTPS and turn off plain-http in `android/app/src/main/AndroidManifest.xml`
+  (`usesCleartextTraffic`).
+- Send e-mail through a mail service and set `DEV_EXPOSE_CODES=false` in `server\.env`.
+- Keep profile photos in cloud storage (they are in `server/uploads` now).
+- Encrypt the 2FA secrets in the database (`users.totp_secret`).
+- Use new secrets in `server\.env` and rotate the Google Books key.

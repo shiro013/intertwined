@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/network/auth_session.dart';
 
 import '../view_models/auth_view_model.dart';
 import 'auth_screen.dart';
@@ -28,8 +28,8 @@ class AuthGate extends StatefulWidget {
 }
 
 class _AuthGateState extends State<AuthGate> {
-  final SupabaseClient _client = Supabase.instance.client;
-  StreamSubscription<AuthState>? _subscription;
+  final AuthSession _session = AuthSession.instance;
+  StreamSubscription<AuthEvent>? _subscription;
   _GateState _state = _GateState.checking;
   int _evaluationId = 0;
 
@@ -37,7 +37,10 @@ class _AuthGateState extends State<AuthGate> {
   void initState() {
     super.initState();
     _evaluate();
-    _subscription = _client.auth.onAuthStateChange.listen((_) => _evaluate());
+    _subscription = _session.changes.listen((event) {
+      // Renewing the tokens in the background changes nothing on screen.
+      if (event != AuthEvent.tokenRefreshed) _evaluate();
+    });
   }
 
   @override
@@ -47,7 +50,7 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<_GateState> _resolve(AuthViewModel authViewModel) async {
-    if (_client.auth.currentSession == null) return _GateState.signedOut;
+    if (!_session.isSignedIn) return _GateState.signedOut;
         // Password benar tidak cukup untuk akun 2FA: kode authenticator dulu.
     if (authViewModel.needsMfaChallenge) return _GateState.mfa;
     if (await authViewModel.needsPreferencesSetup()) return _GateState.onboarding;
@@ -63,7 +66,7 @@ class _AuthGateState extends State<AuthGate> {
     if (!mounted || id != _evaluationId) return;
 
     // sesi bisa berakhir selama pengecekan berjalan
-    final resolved = _client.auth.currentSession == null ? _GateState.signedOut : next;
+    final resolved = !_session.isSignedIn ? _GateState.signedOut : next;
     if (resolved == _state) return;
     setState(() => _state = resolved);
   }

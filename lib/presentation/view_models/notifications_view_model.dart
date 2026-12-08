@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/network/auth_session.dart';
 
 import '../../domain/entities/notification_entity.dart';
 import '../../domain/repositories/notification_repository.dart';
@@ -13,12 +13,12 @@ class NotificationsViewModel extends ChangeNotifier {
   final NotificationRepository _repository;
   final String? Function() _currentUserId;
 
-  /// [currentUserId] bisa diganti di tes; default memakai sesi Supabase.
+  /// [currentUserId] bisa diganti di tes; default memakai sesi login.
   NotificationsViewModel(
     this._repository, {
     String? Function()? currentUserId,
   }) : _currentUserId = currentUserId ??
-            (() => Supabase.instance.client.auth.currentUser?.id);
+            (() => AuthSession.instance.userId);
 
   List<NotificationEntity> _notifications = [];
   bool _isLoading = false;

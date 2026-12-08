@@ -29,24 +29,6 @@ class BookModel extends BookEntity {
     );
   }
 
-  /// Mapping untuk baris tabel `books` di Supabase.
-  /// PENTING: `id` pada entity = `external_id` (Google Books volume id),
-  /// BUKAN kolom uuid `id`. Semua layar memakai ID yang sama ini.
-  factory BookModel.fromSupabase(Map<String, dynamic> row, {double rating = 0.0}) {
-    return BookModel(
-      id: row['external_id']?.toString() ?? '',
-      title: row['title']?.toString() ?? 'Unknown Title',
-      author: row['author']?.toString() ?? 'Unknown Author',
-      coverUrl: normalizeCoverUrl(row['cover_url']?.toString()),
-      category: row['genre']?.toString() ?? 'Unknown',
-      rating: rating,
-      description: row['synopsis']?.toString() ?? 'No description available.',
-      isbn: '',
-      averageRating: 0.0,
-      totalReviews: 0,
-    );
-  }
-
   /// Google Books mengembalikan http:// dan parameter `edge=curl` (efek
   /// lipatan halaman). Paksa https dan buang efek lipatan.
   static String normalizeCoverUrl(String? url) {

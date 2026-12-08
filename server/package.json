@@ -1,0 +1,28 @@
+{
+  "name": "intertwined-server",
+  "version": "0.5.0",
+  "private": true,
+  "description": "Intertwined API server (Express + PostgreSQL)",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "db:create": "node scripts/create-db.js",
+    "db:init": "node scripts/init-db.js",
+    "test": "node --test",
+    "smoke": "node scripts/smoke-auth.js",
+    "smoke:books": "node scripts/smoke-books.js",
+    "smoke:community": "node scripts/smoke-community.js",
+    "smoke:account": "node scripts/smoke-account.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "nodemailer": "^6.9.16",
+    "pg": "^8.13.1"
+  }
+}

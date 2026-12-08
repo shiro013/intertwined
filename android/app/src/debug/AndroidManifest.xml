@@ -4,4 +4,7 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Debug builds may talk to your own computer over plain http (e.g. http://192.168.x.x:3000).
+         Release builds can not: they only accept https. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

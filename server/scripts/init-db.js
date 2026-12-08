@@ -3,6 +3,7 @@ import 'dotenv/config';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { pgOptions } from '../src/dbOptions.js';
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -12,7 +13,7 @@ if (!url) {
 
 const schemaPath = fileURLToPath(new URL('../db/schema.sql', import.meta.url));
 const sql = await readFile(schemaPath, 'utf8');
-const client = new pg.Client({ connectionString: url });
+const client = new pg.Client(pgOptions(url, process.env.DATABASE_SSL === 'true'));
 
 try {
   await client.connect();

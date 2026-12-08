@@ -21,6 +21,9 @@ import quoteRoutes from './routes/quotes.js';
 import { UPLOAD_ROOT, ensureUploadDirs } from './uploads.js';
 
 const app = express();
+// Behind a hosting platform's proxy the real client address and protocol arrive in X-Forwarded-*
+// headers. Trusting them makes rate limits work per user (not per proxy) and keeps photo links on https.
+if (config.trustProxy) app.set('trust proxy', config.trustProxy);
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
@@ -89,12 +92,20 @@ app.use((err, _req, res, _next) => {
 });
 
 app.listen(config.port, () => {
-  console.log(`Intertwined API listening on http://localhost:${config.port}`);
+  console.log(`Intertwined API listening on port ${config.port}`);
   if (config.devExposeCodes) {
     console.log('[warning] DEV_EXPOSE_CODES=true: one-time codes are returned in API responses. Local testing only.');
   }
-  if (!config.smtp.user) {
-    console.log('[mail] SMTP is not configured: verification codes are printed in this console.');
+  if (config.brevoApiKey) {
+    console.log('[mail] Sending e-mail through the Brevo API.');
+  } else if (!config.smtp.user) {
+    console.log('[mail] No e-mail provider configured: verification codes are printed in this console.');
+    if (process.env.NODE_ENV === 'production') {
+      console.log('[warning] Production without e-mail: nobody can receive a verification code. Set BREVO_API_KEY (or SMTP_USER and SMTP_PASS).');
+    }
+  }
+  if (process.env.NODE_ENV === 'production' && !config.publicUrl && !config.trustProxy) {
+    console.log('[warning] Set PUBLIC_URL (https address of this server) so photo links are correct.');
   }
 });
 startMaintenance();

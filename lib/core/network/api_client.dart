@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+
 import '../constants/api_config.dart';
 import 'auth_session.dart';
 
@@ -14,12 +16,7 @@ class ApiException implements Exception {
   /// The whole JSON answer (some errors carry extra fields, e.g. `email`, `partial`).
   final Map<String, dynamic> data;
 
-  const ApiException(
-    this.status,
-    this.code,
-    this.message, [
-    this.data = const {},
-  ]);
+  const ApiException(this.status, this.code, this.message, [this.data = const {}]);
 
   @override
   String toString() => 'ApiException($status $code): $message';
@@ -31,29 +28,24 @@ class ApiClient {
   ApiClient._();
   static final ApiClient instance = ApiClient._();
 
-  static const Duration _timeout = Duration(seconds: 20);
+  // Long on purpose: a free hosting plan puts an idle server to sleep, and waking it takes about a minute.
+  static const Duration _timeout = Duration(seconds: 75);
 
   final http.Client _http = http.Client();
   final AuthSession _session = AuthSession.instance;
   Future<bool>? _refreshing;
 
-  Future<dynamic> get(
-    String path, {
-    Map<String, dynamic>? query,
-    bool auth = true,
-  }) => _request('GET', path, query: query, auth: auth);
+  Future<dynamic> get(String path, {Map<String, dynamic>? query, bool auth = true}) =>
+      _request('GET', path, query: query, auth: auth);
 
   Future<dynamic> post(String path, {Object? body, bool auth = true}) =>
       _request('POST', path, body: body, auth: auth);
 
-  Future<dynamic> put(String path, {Object? body}) =>
-      _request('PUT', path, body: body);
+  Future<dynamic> put(String path, {Object? body}) => _request('PUT', path, body: body);
 
-  Future<dynamic> patch(String path, {Object? body}) =>
-      _request('PATCH', path, body: body);
+  Future<dynamic> patch(String path, {Object? body}) => _request('PATCH', path, body: body);
 
-  Future<dynamic> delete(String path, {Object? body}) =>
-      _request('DELETE', path, body: body);
+  Future<dynamic> delete(String path, {Object? body}) => _request('DELETE', path, body: body);
 
   /// Sends a file as the raw request body (profile photo).
   Future<dynamic> postBytes(String path, Uint8List bytes, String contentType) =>
@@ -88,8 +80,7 @@ class ApiClient {
       request.headers['Authorization'] = 'Bearer $token';
     }
     if (bytes != null) {
-      request.headers['Content-Type'] =
-          contentType ?? 'application/octet-stream';
+      request.headers['Content-Type'] = contentType ?? 'application/octet-stream';
       request.bodyBytes = bytes;
     } else if (body != null) {
       request.headers['Content-Type'] = 'application/json';
@@ -109,9 +100,7 @@ class ApiClient {
     }
     if (response.statusCode >= 200 && response.statusCode < 300) return decoded;
 
-    final data = decoded is Map<String, dynamic>
-        ? decoded
-        : <String, dynamic>{};
+    final data = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
     final error = ApiException(
       response.statusCode,
       data['error']?.toString() ?? 'http_${response.statusCode}',
@@ -120,11 +109,7 @@ class ApiClient {
     );
 
     // An expired access token: renew once, then repeat the request.
-    if (auth &&
-        !retried &&
-        error.status == 401 &&
-        error.code == 'unauthorized' &&
-        _session.refreshToken != null) {
+    if (auth && !retried && error.status == 401 && error.code == 'unauthorized' && _session.refreshToken != null) {
       if (await _refresh()) {
         return _request(
           method,
@@ -159,12 +144,7 @@ class ApiClient {
     final refresh = _session.refreshToken;
     if (refresh == null) return false;
     try {
-      final result = await _request(
-        'POST',
-        '/api/auth/refresh',
-        body: {'refresh_token': refresh},
-        auth: false,
-      );
+      final result = await _request('POST', '/api/auth/refresh', body: {'refresh_token': refresh}, auth: false);
       if (result is Map<String, dynamic>) {
         await _session.setFromResponse(result);
         return true;

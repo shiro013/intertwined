@@ -1,0 +1,8 @@
+# Send only what the server image needs. Everything else (Flutter app, build output,
+# secrets such as server/.env and env.json) never enters the image.
+*
+!server/package.json
+!server/package-lock.json
+!server/src/
+!server/db/
+!server/scripts/

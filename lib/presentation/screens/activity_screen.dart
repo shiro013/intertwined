@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -40,19 +42,16 @@ class ActivityScreen extends StatelessWidget {
   ) async {
     final messenger = ScaffoldMessenger.of(context); // diambil sebelum await
     final result = await viewModel.repostActivity(activity);
-    final message = switch (result) {
-      FeedActionResult.done => 'Reposted to your feed. Pull down to refresh and see it.',
-      FeedActionResult.alreadyDone => 'You already reposted this',
-      FeedActionResult.failed => 'Could not repost. Please try again.',
-    };
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text(message),
+          content: Text(result.repostMessage),
           backgroundColor: result == FeedActionResult.failed ? AppColors.error : null,
         ),
       );
+    // Repost langsung terlihat di feed: muat ulang diam-diam (tanpa spinner penuh).
+    if (result == FeedActionResult.done) unawaited(viewModel.refresh());
   }
 
   Widget _emptyState(FeedViewModel viewModel) {

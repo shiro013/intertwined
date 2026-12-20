@@ -9,6 +9,7 @@ class BookQuotesSection extends StatelessWidget {
   final String? currentUserId;
   final bool isLoading;
   final ValueChanged<String> onDelete;
+  final ValueChanged<QuoteEntity>? onRepost; // repost kutipan pembaca lain
 
   const BookQuotesSection({
     super.key,
@@ -16,6 +17,7 @@ class BookQuotesSection extends StatelessWidget {
     required this.currentUserId,
     required this.isLoading,
     required this.onDelete,
+    this.onRepost,
   });
 
   Future<void> _confirmDelete(BuildContext context, QuoteEntity quote) async {
@@ -126,6 +128,12 @@ class BookQuotesSection extends StatelessWidget {
                       tooltip: 'Delete quote',
                       icon: const Icon(Icons.delete_outline, color: AppColors.textSecondary, size: 20),
                       onPressed: () => _confirmDelete(context, q),
+                    )
+                  else if (onRepost != null)
+                    IconButton(
+                      tooltip: 'Repost to your feed',
+                      icon: const Icon(Icons.repeat, color: AppColors.textSecondary, size: 20),
+                      onPressed: () => onRepost!(q),
                     ),
                 ],
               ),

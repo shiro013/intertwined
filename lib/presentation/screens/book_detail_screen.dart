@@ -5,6 +5,7 @@ import '../../core/theme/app_colors.dart';
 import '../../domain/entities/book_entity.dart';
 import '../../domain/entities/user_book_interaction_entity.dart';
 import '../view_models/book_detail_view_model.dart';
+import '../view_models/feed_view_model.dart';
 import '../widgets/book_community_card.dart';
 import '../widgets/book_quotes_section.dart';
 import '../widgets/book_reviews_section.dart';
@@ -582,6 +583,11 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     currentUserId: vm.currentUserId,
                     isLoading: vm.isSocialLoading,
                     onDelete: vm.removeQuote,
+                    onRepost: (quote) async {
+                      final result = await vm.repostQuote(quote);
+                      if (!mounted) return;
+                      _snack(result.repostMessage);
+                    },
                   ),
                   const SizedBox(height: 30),
                   _buildReviewBox(vm),
@@ -591,6 +597,11 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     currentUserId: vm.currentUserId,
                     isLoading: vm.isSocialLoading,
                     onToggleLike: vm.toggleReviewLike,
+                    onRepost: (review) async {
+                      final result = await vm.repostReview(review);
+                      if (!mounted) return;
+                      _snack(result.repostMessage);
+                    },
                   ),
                   const SizedBox(height: 40),
                 ],

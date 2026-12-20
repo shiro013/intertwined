@@ -11,6 +11,7 @@ import '../../domain/repositories/book_repository.dart';
 import '../../domain/repositories/community_repository.dart';
 import '../../domain/repositories/feed_repository.dart';
 import '../../domain/repositories/quote_repository.dart';
+import 'feed_view_model.dart' show FeedActionResult;
 
 class BookDetailViewModel extends ChangeNotifier {
   final BookRepository _bookRepository;
@@ -350,6 +351,36 @@ class BookDetailViewModel extends ChangeNotifier {
   // ------------------------------------------------------------------- feed
 
   /// Aktivitas untuk feed "Community Activity" di Home. Gagal = tidak masalah.
+  String _shorten(String text) => text.length > 140 ? '${text.substring(0, 140)}…' : text;
+
+  Future<FeedActionResult> _repost(String type, String originalId, String text) async {
+    try {
+      final created = await _feedRepository.repost(
+        type: type,
+        originalId: originalId,
+        bookUuid: _bookUuid,
+        preview: _shorten(text),
+      );
+      if (created) _onFeedChanged?.call();
+      return created ? FeedActionResult.done : FeedActionResult.alreadyDone;
+    } catch (e) {
+      debugPrint('Repost failed: $e');
+      return FeedActionResult.failed;
+    }
+  }
+
+  /// Repost review pembaca lain ke feed sendiri (FR-21).
+  Future<FeedActionResult> repostReview(BookReviewEntity review) async {
+    if (review.userId == currentUserId) return FeedActionResult.failed;
+    return _repost('review', review.id, review.text);
+  }
+
+  /// Repost kutipan pembaca lain (dari daftar kutipan buku ini) ke feed sendiri (FR-21).
+  Future<FeedActionResult> repostQuote(QuoteEntity quote) async {
+    if (quote.userId == currentUserId) return FeedActionResult.failed;
+    return _repost('quote', quote.id, quote.text);
+  }
+
   Future<void> _postFeed(String type, String preview, {String? contentId}) async {
     final userId = currentUserId;
     final uuid = _bookUuid;

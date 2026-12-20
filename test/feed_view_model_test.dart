@@ -190,4 +190,10 @@ void main() {
     );
     expect(await vm.repostActivity(notRepostable), FeedActionResult.failed);
   });
+
+  test('every repost result has its own snackbar message', () {
+    final messages = FeedActionResult.values.map((r) => r.repostMessage).toSet();
+    expect(messages.length, FeedActionResult.values.length);
+    expect(FeedActionResult.done.repostMessage, 'Reposted to your feed');
+  });
 }

@@ -7,6 +7,8 @@ import '../../data/repositories/profile_repository_impl.dart';
 import '../../data/repositories/quote_repository_impl.dart';
 import '../../domain/entities/follow_entities.dart';
 import '../../domain/entities/quote_entity.dart';
+import '../view_models/feed_view_model.dart';
+import '../view_models/home_view_model.dart';
 import '../view_models/user_profile_view_model.dart';
 import '../widgets/quote_card.dart';
 import '../widgets/user_avatar.dart';
@@ -207,6 +209,15 @@ class _UserProfileView extends StatelessWidget {
                   (quote) => QuoteCard(
                     quote: quote,
                     onTap: () => _openBook(context, quote),
+                    onRepost: vm.isMe
+                        ? null
+                        : () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final result = await context.read<HomeViewModel>().repostQuote(quote);
+                            messenger
+                              ..hideCurrentSnackBar()
+                              ..showSnackBar(SnackBar(content: Text(result.repostMessage)));
+                          },
                   ),
                 ),
         ],

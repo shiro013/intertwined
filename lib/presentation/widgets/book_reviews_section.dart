@@ -13,6 +13,7 @@ class BookReviewsSection extends StatefulWidget {
   final String? currentUserId;
   final bool isLoading;
   final ValueChanged<String> onToggleLike;
+  final ValueChanged<BookReviewEntity>? onRepost; // repost review pembaca lain
 
   const BookReviewsSection({
     super.key,
@@ -20,6 +21,7 @@ class BookReviewsSection extends StatefulWidget {
     required this.currentUserId,
     required this.isLoading,
     required this.onToggleLike,
+    this.onRepost,
   });
 
   @override
@@ -56,6 +58,10 @@ class _BookReviewsSectionState extends State<BookReviewsSection> {
               review: r,
               isMine: r.userId == widget.currentUserId,
               onLike: () => widget.onToggleLike(r.id),
+              // Hanya review orang lain yang berisi teks yang bisa di-repost.
+              onRepost: (widget.onRepost != null && r.userId != widget.currentUserId && r.text.isNotEmpty)
+                  ? () => widget.onRepost!(r)
+                  : null,
             ),
           if (reviews.length > _collapsedCount)
             Align(
@@ -78,11 +84,13 @@ class _ReviewTile extends StatelessWidget {
   final BookReviewEntity review;
   final bool isMine;
   final VoidCallback onLike;
+  final VoidCallback? onRepost;
 
   const _ReviewTile({
     required this.review,
     required this.isMine,
     required this.onLike,
+    this.onRepost,
   });
 
   @override
@@ -174,6 +182,25 @@ class _ReviewTile extends StatelessWidget {
             Text(
               review.text,
               style: const TextStyle(color: AppColors.textPrimary, height: 1.4),
+            ),
+          ],
+          if (onRepost != null) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: onRepost,
+                icon: const Icon(Icons.repeat, size: 16, color: AppColors.textSecondary),
+                label: const Text(
+                  'Repost',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                ),
+                style: TextButton.styleFrom(
+                  minimumSize: Size.zero,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
             ),
           ],
         ],

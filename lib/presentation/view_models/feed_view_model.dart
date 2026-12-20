@@ -7,6 +7,15 @@ import '../../domain/repositories/feed_repository.dart';
 /// Hasil aksi share/repost ke feed.
 enum FeedActionResult { done, alreadyDone, failed }
 
+extension FeedActionResultMessage on FeedActionResult {
+  /// Pesan untuk snackbar setelah menekan Repost.
+  String get repostMessage => switch (this) {
+        FeedActionResult.done => 'Reposted to your feed',
+        FeedActionResult.alreadyDone => 'You already reposted this',
+        FeedActionResult.failed => 'Could not repost. Please try again.',
+      };
+}
+
 /// Halaman "Community Activity": feed berhalaman (scroll tanpa batas).
 class FeedViewModel extends ChangeNotifier {
   /// Jumlah item per halaman.
